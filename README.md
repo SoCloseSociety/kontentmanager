@@ -4,9 +4,9 @@
 
 # KontentManager
 
-**Ingestion locale, simple et rapide, de vos rushes photo / vidéo / audio depuis cartes SD, USB et SSD.**
+**Simple, fast, local ingestion of your photo / video / audio rushes from SD cards, USB and SSD.**
 
-100% local · zéro réseau par défaut · zéro télémétrie · macOS
+100% local · no network by default · zero telemetry · macOS
 
 [![CI](https://github.com/soclosesociety/kontentmanager/actions/workflows/ci.yml/badge.svg)](https://github.com/soclosesociety/kontentmanager/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-8B5CF6.svg)](LICENSE)
@@ -17,120 +17,119 @@
 
 ---
 
-## Pourquoi
+## Why
 
-Quand vous rentrez de tournage, décharger les cartes est une corvée fragile : copies non vérifiées,
-doublons, fichiers éparpillés, et la peur de tout perdre. KontentManager fait ce travail
-proprement, **sans cloud et sans compte** : branchez un support, parcourez son contenu, choisissez
-ce que vous importez et vers quel projet / disque, et laissez l'app copier **avec vérification par
-hash** et dédup automatique.
+Coming back from a shoot, offloading cards is a fragile chore: unverified copies, duplicates,
+scattered files, and the fear of losing something. KontentManager does that job cleanly, **without
+cloud and without an account**: plug in a drive, browse its contents, choose what to import and to
+which project / disk, and let the app copy with **hash verification** and automatic dedup.
 
-> Conçu pour les créateurs qui jonglent entre plusieurs caméras et projets et veulent un offload
-> rapide, lisible et sûr — entièrement sur leur Mac.
+> Built for creators juggling multiple cameras and projects who want a fast, readable and safe
+> offload — entirely on their Mac.
 
-## Télécharger
+## Download
 
-La dernière application macOS est sur la page
-[**Releases**](https://github.com/SoCloseSociety/kontentmanager/releases) (`KontentManager.dmg`).
+The latest macOS app is on the
+[**Releases**](https://github.com/SoCloseSociety/kontentmanager/releases) page (`KontentManager.dmg`).
 
-1. Ouvrez le `.dmg`, glissez **KontentManager** dans Applications.
-2. Premier lancement (signature ad-hoc, non notarisée) : **clic droit → Ouvrir**.
-3. Au premier branchement d'une carte, acceptez l'accès aux **volumes amovibles**.
+1. Open the `.dmg`, drag **KontentManager** into Applications.
+2. First launch (ad-hoc signed, not notarized): **right-click → Open**.
+3. On the first card plug, allow access to **removable volumes**.
 
-> Prérequis pour les vignettes vidéo, la lecture des métadonnées et la compression :
-> `brew install ffmpeg exiftool`. La navigation et l'import fonctionnent sans.
+> Required for video thumbnails, metadata reading and compression: `brew install ffmpeg exiftool`.
+> Browsing and importing work without them.
 
-## Captures
+## Screenshots
 
-**Tableau de bord** — chaque support connecté, son contenu en un coup d'œil :
+**Dashboard** — every connected drive and its contents at a glance:
 
 ![Dashboard](docs/screenshots/02-dashboard.png)
 
-| Supports | Compression H.265 |
+| Drives | H.265 compression |
 |---|---|
-| ![Supports](docs/screenshots/01-supports.png) | ![Compression](docs/screenshots/03-compression.png) |
+| ![Drives](docs/screenshots/01-supports.png) | ![Compression](docs/screenshots/03-compression.png) |
 
-## Fonctionnalités
+## Features
 
-- **Détection automatique des supports** (DiskArbitration) — même une carte déjà insérée au lancement.
-- **Hub Parcourir** par support : vue **Galerie** (vignettes générées à la volée, avant import) et vue
-  **Fichiers** en colonnes (navigation dossiers/sous-dossiers façon Finder).
-- **Visionnage avant import** : photos, vidéos (lecture + seek), audio — directement depuis la carte.
-- **Import ciblé ou en masse** : sélectionnez des fichiers ou des dossiers entiers, tout passe par une
-  seule barre d'import.
-- **Copie atomique vérifiée** : écriture en `.kmtmp`, hash source/destination en parallèle, double
-  relecture, renommage atomique. Rollback de groupe pour garder un clip et ses sidecars ensemble.
-- **Déduplication par hash** (jamais par nom) — les fichiers déjà importés sont signalés.
-- **Arbre de destination lisible** : `Client / Projet / AAAA-MM-JJ / Appareil`, interne ou disque
-  externe (compatible exFAT).
-- **Disque de sauvegarde par projet** : enregistrez un disque dur, il est reconnu par UUID et
-  auto-sélectionné quand vous le branchez.
-- **Détection projet intelligente** (mapping carte → projet, scoring caméra / dates / GPS).
-- **Reconnaissance matériel** : Sony, Insta360 (`.insv`/`.insp`), DJI + télémétrie `.SRT`, GoPro,
-  iPhone, FPV.
-- **Compression H.265 opt-in** (non destructive, throttling thermique) avec presets par appareil.
-- **Tri manuel** : réassignez physiquement des fichiers d'un projet à l'autre.
-- **Cloud optionnel** via [rclone](https://rclone.org) (Google Drive / Dropbox / MEGA), **éteint par
-  défaut** : rien ne quitte la machine sans action explicite.
+- **Automatic drive detection** (DiskArbitration) — even a card already inserted at launch.
+- **Browse hub** per drive: a **Gallery** view (thumbnails generated on the fly, before import) and a
+  **Files** column view (folder/subfolder navigation, Finder-style).
+- **Preview before import**: photos, videos (playback + seek), audio — straight from the card.
+- **Targeted or bulk import**: select individual files or whole folders; everything flows through a
+  single import bar.
+- **Verified atomic copy**: write to `.kmtmp`, hash source/destination in parallel, double re-read,
+  atomic rename. Group rollback keeps a clip and its sidecars together.
+- **Hash-based deduplication** (never by filename) — already-imported files are flagged.
+- **Readable destination tree**: `Client / Project / YYYY-MM-DD / Device`, internal or external disk
+  (exFAT-compatible).
+- **Per-project backup drive**: register a hard drive, recognized by UUID and auto-selected when you
+  plug it in.
+- **Smart project detection** (card → project mapping, scoring on camera / dates / GPS).
+- **Hardware recognition**: Sony, Insta360 (`.insv`/`.insp`), DJI + `.SRT` telemetry, GoPro, iPhone,
+  FPV.
+- **Opt-in H.265 compression** (non-destructive, thermal throttling) with per-device presets.
+- **Manual triage**: physically reassign files from one project to another.
+- **Optional cloud** via [rclone](https://rclone.org) (Google Drive / Dropbox / MEGA), **off by
+  default**: nothing leaves the machine without an explicit action.
 
-## Confidentialité
+## Privacy
 
-KontentManager est **local-first** par conception :
+KontentManager is **local-first** by design:
 
-- Aucune requête réseau sortante par défaut. Le seul flux possible est l'upload cloud **opt-in** que
-  vous activez et déclenchez vous-même.
-- Aucune télémétrie, aucun analytics, aucun crash-reporting tiers.
-- Aucun compte, aucune authentification, aucune dépendance cloud.
-- Le serveur local écoute strictement sur `127.0.0.1`, port aléatoire au démarrage.
-- Vos données restent dans `~/Library/Application Support/KontentManager/` et votre bibliothèque.
+- No outbound network requests by default. The only possible flow is the **opt-in** cloud upload that
+  you enable and trigger yourself.
+- No telemetry, no analytics, no third-party crash reporting.
+- No account, no authentication, no cloud dependency.
+- The local server binds strictly to `127.0.0.1` on a random port at startup.
+- Your data stays in `~/Library/Application Support/KontentManager/` and your library.
 
 ## Stack
 
 | | |
 |---|---|
 | **Backend** | Python 3.12+, FastAPI, SQLAlchemy 2 (SQLite WAL), pyobjc, xxhash, exiftool, ffmpeg, rawpy, pillow-heif |
-| **Frontend** | React 19 + TypeScript strict, Vite, Tailwind v4, TanStack Query, framer-motion |
-| **Desktop** | pywebview (fenêtre native), packagé en `.app` via PyInstaller |
+| **Frontend** | React 19 + strict TypeScript, Vite, Tailwind v4, TanStack Query, framer-motion |
+| **Desktop** | pywebview (native window), packaged as a `.app` via PyInstaller |
 
-L'UI est servie par le backend FastAPI et affichée dans une fenêtre pywebview : pas d'Electron, une
-empreinte légère.
+The UI is served by the FastAPI backend and shown in a pywebview window: no Electron, a light
+footprint.
 
-## Démarrage (développement)
+## Getting started (development)
 
-Prérequis : macOS, Python 3.12+ (3.13 supporté), Node 18+, et `ffmpeg` + `exiftool`
+Requirements: macOS, Python 3.12+ (3.13 supported), Node 18+, and `ffmpeg` + `exiftool`
 (`brew install ffmpeg exiftool`).
 
 ```bash
 git clone https://github.com/soclosesociety/kontentmanager.git
 cd kontentmanager
-./scripts/dev.sh        # venv + deps, Vite (5173), backend (8770), fenêtre pywebview
+./scripts/dev.sh        # venv + deps, Vite (5173), backend (8770), pywebview window
 ```
 
-## Construire l'application (.app + .dmg)
+## Build the app (.app + .dmg)
 
 ```bash
 ./scripts/build_macos.sh
-# -> dist-app/KontentManager.app  et  dist-app/KontentManager.dmg
+# -> dist-app/KontentManager.app  and  dist-app/KontentManager.dmg
 ```
 
-Ouvrez le `.dmg`, glissez **KontentManager** dans Applications. Signature ad-hoc (non notarisée) : au
-premier lancement, clic droit → Ouvrir. Voir [packaging/README.md](packaging/README.md) pour les
-détails et l'ouverture automatique au branchement.
+Open the `.dmg`, drag **KontentManager** into Applications. Ad-hoc signed (not notarized): on first
+launch, right-click → Open. See [packaging/README.md](packaging/README.md) for details and the
+auto-open-on-plug LaunchAgent.
 
-## Qualité
+## Quality
 
 ```bash
 .venv/bin/python -m pytest backend/tests -q   # tests
 .venv/bin/ruff check backend                  # lint
-.venv/bin/mypy backend/app                     # types (strict, 0 erreur)
-cd frontend && npx tsc --noEmit                # types frontend
+.venv/bin/mypy backend/app                     # types (strict, 0 errors)
+cd frontend && npx tsc --noEmit                # frontend types
 ```
 
-## Contribuer
+## Contributing
 
-Les contributions sont les bienvenues — voir [CONTRIBUTING.md](CONTRIBUTING.md) et le
-[code de conduite](CODE_OF_CONDUCT.md).
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
-## Licence
+## License
 
 [MIT](LICENSE) © SoClose Society.
