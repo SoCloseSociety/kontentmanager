@@ -42,11 +42,13 @@ La dernière application macOS est sur la page
 
 ## Captures
 
-| Supports | Galerie | Fichiers |
-|---|---|---|
-| ![Supports](docs/screenshots/01-supports.png) | ![Galerie](docs/screenshots/02-galerie.png) | ![Fichiers](docs/screenshots/03-fichiers.png) |
+**Tableau de bord** — chaque support connecté, son contenu en un coup d'œil :
 
-_Captures à venir — voir [`docs/README.md`](docs/README.md)._
+![Dashboard](docs/screenshots/02-dashboard.png)
+
+| Supports | Compression H.265 |
+|---|---|
+| ![Supports](docs/screenshots/01-supports.png) | ![Compression](docs/screenshots/03-compression.png) |
 
 ## Fonctionnalités
 
