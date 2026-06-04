@@ -13,6 +13,7 @@ import { useCardGallery, useCards, useEjectCard, useUpsertMapping } from "@/hook
 import { useDestinations, useRunIngest } from "@/hooks/queries/useIngest";
 import { useProjects } from "@/hooks/queries/useProjects";
 import type { BrowseEntry, GalleryEntry } from "@/lib/api-types";
+import { toast } from "@/lib/toast";
 
 const CATEGORIES = [
   { key: "", label: "Tous" },
@@ -54,7 +55,6 @@ export function CardLibrary() {
   const [visible, setVisible] = useState(PAGE);
   useEffect(() => setVisible(PAGE), [category, search, uuid]);
 
-  const [configuring, setConfiguring] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [destPath, setDestPath] = useState<string | null>(null);
   const [result, setResult] = useState<{ persisted: number; failed: number; skipped_dupes: number } | null>(null);
@@ -106,10 +106,11 @@ export function CardLibrary() {
         onSuccess: (r) => {
           setResult({ persisted: r.persisted, failed: r.failed, skipped_dupes: r.skipped_dupes });
           setSelected(new Set());
-          setConfiguring(false);
+          toast.success(`Import termine : ${r.persisted} fichiers`);
           // Optionally remember this support for the project, so it is auto-detected next time.
           if (remember && projectId) upsertMapping.mutate({ volume_uuid: uuid, project_id: projectId });
         },
+        onError: () => toast.error("Import echoue (voir les Logs)"),
       },
     );
   };
@@ -255,27 +256,25 @@ export function CardLibrary() {
       {selected.size > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-elevated/95 px-6 py-3 backdrop-blur-xl">
           <div className="mx-auto flex max-w-6xl flex-col gap-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <span className="text-sm">
                 <strong>{selected.size}</strong> element{selected.size > 1 ? "s" : ""} a importer
               </span>
-              <div className="flex gap-2">
-                <Button variant="ghost" onClick={() => setSelected(new Set())}>Vider</Button>
-                {!configuring ? (
-                  <Button onClick={() => setConfiguring(true)}>
-                    <FolderInput size={14} /> Importer la selection
-                  </Button>
-                ) : (
-                  <Button onClick={launch} disabled={!projectId || !destPath || run.isPending}>
-                    {run.isPending ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
-                    Lancer l'import
-                  </Button>
+              <div className="flex items-center gap-2">
+                {(!projectId || !destPath) && (
+                  <span className="text-xs text-text-muted">
+                    {!projectId ? "Choisis un projet ->" : "Choisis une destination ->"}
+                  </span>
                 )}
+                <Button variant="ghost" onClick={() => setSelected(new Set())}>Vider</Button>
+                <Button onClick={launch} disabled={!projectId || !destPath || run.isPending}>
+                  {run.isPending ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
+                  Importer ({selected.size})
+                </Button>
               </div>
             </div>
 
-            {configuring && (
-              <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-3 md:grid-cols-2">
                 <ProjectPicker selectedId={projectId} onSelect={setProjectId} />
                 <div className="flex flex-col gap-2">
                   <span className="text-xs font-medium text-text-secondary">Destination</span>
@@ -308,7 +307,6 @@ export function CardLibrary() {
                   )}
                 </div>
               </div>
-            )}
           </div>
         </div>
       )}

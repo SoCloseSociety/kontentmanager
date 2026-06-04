@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { CommandPalette } from "@/components/commandPalette/CommandPalette";
 import { Shell } from "@/components/layout/Shell";
+import { Toaster } from "@/components/ui/Toaster";
 import { CardLibrary } from "@/pages/CardLibrary";
 import { Cards } from "@/pages/Cards";
 import { Clients } from "@/pages/Clients";
@@ -34,6 +35,7 @@ export function App() {
         </Routes>
       </Shell>
       <CommandPalette />
+      <Toaster />
     </BrowserRouter>
   );
 }

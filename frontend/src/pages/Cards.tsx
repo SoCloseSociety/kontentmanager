@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useCards, useDeleteMapping, useDetectCard, useEjectCard, useUpsertMapping } from "@/hooks/queries/useCards";
 import { useProjects } from "@/hooks/queries/useProjects";
+import { toast } from "@/lib/toast";
 
 export function Cards() {
   const { data: cards = [] } = useCards();
@@ -23,6 +24,7 @@ export function Cards() {
   const onAssign = async (projectId: string) => {
     if (!managingUuid) return;
     await upsertMapping.mutateAsync({ volume_uuid: managingUuid, project_id: projectId });
+    toast.success("Support lie au projet");
   };
 
   return (
@@ -69,7 +71,16 @@ export function Cards() {
                     <Button variant="ghost" onClick={() => setManagingUuid(isManaging ? null : c.volume_uuid)}>
                       <Eye size={14} /> {isManaging ? "Fermer" : "Gerer"}
                     </Button>
-                    <Button variant="ghost" disabled={eject.isPending} onClick={() => eject.mutate(c.volume_uuid)}>
+                    <Button
+                      variant="ghost"
+                      disabled={eject.isPending}
+                      onClick={() =>
+                        eject.mutate(c.volume_uuid, {
+                          onSuccess: () => toast.success(`${c.volume_name ?? "Support"} ejecte`),
+                          onError: () => toast.error("Ejection impossible (support occupe ?)"),
+                        })
+                      }
+                    >
                       <ArrowUpFromLine size={14} /> Ejecter
                     </Button>
                   </div>
@@ -105,7 +116,11 @@ export function Cards() {
                           variant="ghost"
                           className="mt-2"
                           disabled={deleteMapping.isPending}
-                          onClick={() => deleteMapping.mutate(c.volume_uuid)}
+                          onClick={() =>
+                            deleteMapping.mutate(c.volume_uuid, {
+                              onSuccess: () => toast.info("Lien support -> projet retire"),
+                            })
+                          }
                         >
                           <Unlink size={14} /> Retirer le lien
                         </Button>

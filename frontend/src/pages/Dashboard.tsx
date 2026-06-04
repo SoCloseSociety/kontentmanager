@@ -126,6 +126,23 @@ export function Dashboard() {
         )}
       </motion.section>
 
+      {/* First-run onboarding: 3 steps when nothing is connected yet. */}
+      {!hasCard && (
+        <section className="grid gap-3 sm:grid-cols-3">
+          {[
+            { n: "1", t: "Branche un support", d: "Carte SD, USB ou SSD. Detection automatique." },
+            { n: "2", t: "Parcours & selectionne", d: "Galerie ou Fichiers, visionne, coche ce que tu veux." },
+            { n: "3", t: "Importe vers un projet", d: "Copie verifiee par hash, vers l'interne ou ton disque." },
+          ].map((s) => (
+            <Card key={s.n} className="flex flex-col gap-1">
+              <span className="font-display text-2xl font-semibold text-violet-glow">{s.n}</span>
+              <span className="font-display text-sm font-semibold">{s.t}</span>
+              <span className="text-xs text-text-muted">{s.d}</span>
+            </Card>
+          ))}
+        </section>
+      )}
+
       {/* Per-support content + quick actions */}
       {hasCard && (
         <section className="flex flex-col gap-3">
