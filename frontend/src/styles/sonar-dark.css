@@ -1,0 +1,98 @@
+@import "@fontsource/sora/400.css";
+@import "@fontsource/sora/600.css";
+@import "@fontsource/sora/700.css";
+@import "@fontsource/dm-sans/400.css";
+@import "@fontsource/dm-sans/500.css";
+@import "@fontsource/dm-sans/600.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+
+@import "tailwindcss";
+
+@theme {
+  --color-bg-void: #050510;
+  --color-bg-deep: #0a0a1f;
+  --color-bg-surface: #12122a;
+  --color-bg-elevated: #1a1a38;
+  --color-border-subtle: #2a2a4a;
+  --color-border-default: #3a3a5c;
+
+  --color-violet-core: #8b5cf6;
+  --color-violet-glow: #a78bfa;
+  --color-cyan-core: #06b6d4;
+  --color-cyan-glow: #22d3ee;
+
+  --color-text-primary: #f0f0ff;
+  --color-text-secondary: #a8a8c8;
+  --color-text-muted: #6a6a8c;
+
+  --color-success: #10b981;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+  --color-info: #3b82f6;
+
+  --font-display: "Sora", system-ui, sans-serif;
+  --font-body: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --gradient-primary: linear-gradient(135deg, #8b5cf6 0%, #06b6d4 100%);
+  --gradient-glow: radial-gradient(
+    circle at 50% 50%,
+    rgba(139, 92, 246, 0.4),
+    transparent 70%
+  );
+  --gradient-sonar: radial-gradient(
+    circle,
+    rgba(6, 182, 212, 0.6) 0%,
+    rgba(139, 92, 246, 0.3) 40%,
+    transparent 70%
+  );
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-bg-void);
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@keyframes sonar-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  70% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+
+.sonar-ping {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: var(--gradient-sonar);
+  animation: sonar-ping 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.sonar-ping.delay-1 {
+  animation-delay: 0.4s;
+}
+.sonar-ping.delay-2 {
+  animation-delay: 0.8s;
+}

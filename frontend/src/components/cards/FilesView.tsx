@@ -1,0 +1,141 @@
+import {
+  CheckCheck,
+  ChevronRight,
+  File,
+  FileArchive,
+  FileText,
+  Film,
+  Folder,
+  Home,
+  Image,
+  Loader2,
+  Music,
+} from "lucide-react";
+import { useMemo } from "react";
+
+import { useBrowseVolume } from "@/hooks/queries/useCards";
+import type { BrowseEntry } from "@/lib/api-types";
+
+function formatBytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} Go`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(0)} Mo`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(0)} Ko`;
+  return `${n} o`;
+}
+
+function formatDate(mtime: number): string {
+  const d = new Date(mtime * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function KindIcon({ kind }: { kind: string }) {
+  const s = 16;
+  switch (kind) {
+    case "folder":
+      return <Folder size={s} className="text-cyan-glow" />;
+    case "video":
+      return <Film size={s} className="text-violet-glow" />;
+    case "photo":
+    case "raw":
+      return <Image size={s} className="text-emerald-400" />;
+    case "audio":
+      return <Music size={s} className="text-amber-400" />;
+    case "document":
+      return <FileText size={s} className="text-sky-400" />;
+    case "archive":
+      return <FileArchive size={s} className="text-orange-400" />;
+    default:
+      return <File size={s} className="text-text-muted" />;
+  }
+}
+
+type Props = {
+  volumeUuid: string;
+  path: string;
+  setPath: (p: string) => void;
+  selected: Set<string>;
+  onToggle: (rel: string) => void;
+  onPreview: (entry: BrowseEntry) => void;
+};
+
+/** Finder-style detailed file view: breadcrumb navigation through folders/subfolders, with columns
+ *  (name, type, size, modified) and per-row selection for import. Built for deep trees. */
+export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPreview }: Props) {
+  const browse = useBrowseVolume(volumeUuid, path);
+  const crumbs = useMemo(() => (path ? path.split("/") : []), [path]);
+  const data = browse.data;
+
+  return (
+    <div className="flex flex-col gap-2">
+      {/* Breadcrumb */}
+      <div className="flex flex-wrap items-center gap-1 text-sm">
+        <button onClick={() => setPath("")} className="flex items-center gap-1 text-cyan-glow hover:underline">
+          <Home size={14} /> Racine
+        </button>
+        {crumbs.map((c, i) => (
+          <span key={crumbs.slice(0, i + 1).join("/")} className="flex items-center gap-1">
+            <ChevronRight size={13} className="text-text-muted" />
+            <button onClick={() => setPath(crumbs.slice(0, i + 1).join("/"))} className="hover:underline">
+              {c}
+            </button>
+          </span>
+        ))}
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-border-subtle">
+        {/* Column header */}
+        <div className="grid grid-cols-[28px_1fr_90px_90px_110px] items-center gap-2 border-b border-border-subtle bg-bg-void/40 px-3 py-2 text-[11px] uppercase tracking-wider text-text-muted">
+          <span />
+          <span>Nom</span>
+          <span>Type</span>
+          <span className="text-right">Taille</span>
+          <span className="text-right">Modifie</span>
+        </div>
+
+        <div className="max-h-[55vh] overflow-y-auto">
+          {browse.isPending ? (
+            <div className="flex items-center gap-2 p-4 text-sm text-text-muted">
+              <Loader2 size={15} className="animate-spin" /> Lecture du dossier...
+            </div>
+          ) : !data || data.entries.length === 0 ? (
+            <div className="p-4 text-sm text-text-muted">Dossier vide.</div>
+          ) : (
+            data.entries.map((e) => (
+              <div
+                key={e.rel_path}
+                className={`grid grid-cols-[28px_1fr_90px_90px_110px] items-center gap-2 border-b border-border-subtle/40 px-3 py-1.5 text-sm hover:bg-bg-surface/40 ${
+                  e.already_imported ? "opacity-50" : ""
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="accent-cyan-core"
+                  checked={selected.has(e.rel_path)}
+                  onChange={() => onToggle(e.rel_path)}
+                />
+                <button
+                  onClick={() => (e.is_dir ? setPath(e.rel_path) : onPreview(e))}
+                  className="flex min-w-0 items-center gap-2 text-left"
+                >
+                  <KindIcon kind={e.kind} />
+                  <span className="truncate">{e.name}</span>
+                  {e.already_imported && <CheckCheck size={12} className="shrink-0 text-emerald-400" />}
+                </button>
+                <span className="truncate text-xs text-text-muted">
+                  {e.is_dir ? `${e.child_count ?? "?"} elem.` : e.kind}
+                </span>
+                <span className="text-right text-xs text-text-muted">
+                  {e.is_dir ? "" : formatBytes(e.size_bytes)}
+                </span>
+                <span className="flex items-center justify-end gap-1 text-right text-xs text-text-muted">
+                  {formatDate(e.mtime)}
+                  {e.is_dir && <ChevronRight size={13} />}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

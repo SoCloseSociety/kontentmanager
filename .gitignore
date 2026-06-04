@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# App data / user stuff that should never be versioned
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
+# Bundled binaries (fetched via scripts/fetch_bins.sh)
+backend/bundled_bins/
+
+# Build artifacts
+dist/
+dist-app/
+build/
+build-app/
+*.dmg
+*.app/
+
+# Internal dev process notes (not part of the public project)
+.claude/
+tasks/
+CLAUDE.md
+
+# OS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Alembic runtime-only
+backend/app/db/migrations/versions/__pycache__/

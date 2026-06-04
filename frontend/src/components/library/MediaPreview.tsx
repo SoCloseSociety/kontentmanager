@@ -1,0 +1,139 @@
+import { Calendar, Camera, Loader2, MapPin, Ruler, Wand2, X } from "lucide-react";
+import { useState } from "react";
+
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { useEnqueueCompression } from "@/hooks/queries/useCompression";
+import type { FileRow } from "@/lib/api-types";
+
+const PRESETS = ["archive", "balanced", "aggressive"] as const;
+
+function formatBytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} Go`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} Mo`;
+  return `${(n / 1e3).toFixed(0)} Ko`;
+}
+
+function formatDuration(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+type Props = {
+  file: FileRow;
+  onClose: () => void;
+};
+
+export function MediaPreview({ file, onClose }: Props) {
+  const src = `/api/library/media/${file.id}`;
+  const cat = file.file_category;
+  const isVideo = cat === "video";
+  const isAudio = cat === "audio";
+  const isImage = cat === "photo" || cat === "raw";
+
+  const enqueue = useEnqueueCompression();
+  const [preset, setPreset] = useState<string>(file.recommended_preset ?? "balanced");
+  const queued = enqueue.isSuccess;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-bg-void/80 p-6 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-full w-full max-w-5xl flex-col gap-4 overflow-hidden rounded-2xl border border-border-subtle bg-bg-elevated p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="truncate font-display text-lg font-semibold">{file.original_name}</div>
+            <div className="font-mono text-xs text-text-muted">{file.dest_path}</div>
+          </div>
+          <button onClick={onClose} className="rounded-lg p-1 text-text-muted hover:bg-bg-surface">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl bg-bg-void">
+          {isVideo ? (
+            <video src={src} controls autoPlay className="max-h-[60vh] w-full" />
+          ) : isAudio ? (
+            <div className="flex w-full flex-col items-center gap-4 p-8">
+              <img src={`/api/thumbnails/${file.id}`} alt="" className="h-32 w-full rounded-lg object-cover opacity-80" />
+              <audio src={src} controls className="w-full" />
+            </div>
+          ) : isImage ? (
+            // RAW cannot be decoded by the browser; show its generated preview instead of the raw file.
+            <img
+              src={cat === "raw" ? `/api/thumbnails/${file.id}` : src}
+              alt={file.original_name}
+              className="max-h-[60vh] w-full object-contain"
+            />
+          ) : (
+            <div className="p-12 text-sm text-text-muted">Aperçu indisponible pour ce type de fichier.</div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
+          <Badge tone="cyan">{cat ?? "fichier"}</Badge>
+          <span>{formatBytes(file.size_bytes)}</span>
+          {file.camera_model && (
+            <span className="flex items-center gap-1">
+              <Camera size={13} /> {file.camera_make ? `${file.camera_make} ` : ""}
+              {file.camera_model}
+            </span>
+          )}
+          {file.width && file.height && (
+            <span className="flex items-center gap-1">
+              <Ruler size={13} /> {file.width}x{file.height}
+            </span>
+          )}
+          {file.duration_sec != null && <span>{formatDuration(file.duration_sec)}</span>}
+          {file.capture_date && (
+            <span className="flex items-center gap-1">
+              <Calendar size={13} /> {file.capture_date.slice(0, 10)}
+            </span>
+          )}
+          {file.gps_lat != null && file.gps_lng != null && (
+            <a
+              href={`https://www.openstreetmap.org/?mlat=${file.gps_lat}&mlon=${file.gps_lng}#map=14/${file.gps_lat}/${file.gps_lng}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1 text-cyan-glow hover:underline"
+            >
+              <MapPin size={13} /> {file.gps_lat.toFixed(4)}, {file.gps_lng.toFixed(4)}
+            </a>
+          )}
+        </div>
+
+        {isVideo && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
+            <span className="text-xs text-text-secondary">Compression H.265 :</span>
+            <select
+              value={preset}
+              onChange={(e) => setPreset(e.target.value)}
+              className="rounded-lg border border-border-default bg-bg-surface px-2 py-1 text-xs"
+            >
+              {PRESETS.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                  {file.recommended_preset === p ? " (recommandé)" : ""}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="secondary"
+              disabled={enqueue.isPending || queued}
+              onClick={() => enqueue.mutate({ file_id: file.id, preset })}
+            >
+              {enqueue.isPending ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
+              {queued ? "En file" : "Compresser"}
+            </Button>
+            <span className="text-[11px] text-text-muted">Non destructif, l'original est conservé.</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

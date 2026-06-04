@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.soclose.kontentmanager.automount</string>
+
+  <!-- StartOnMount fires whenever a volume mounts (SD card, USB, SSD). The wrapper decides whether
+       to open the app so we do not pop the window for system volumes or disk images. -->
+  <key>StartOnMount</key>
+  <true/>
+
+  <key>RunAtLoad</key>
+  <false/>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__WRAPPER__</string>
+  </array>
+
+  <key>StandardErrorPath</key>
+  <string>/tmp/kontentmanager.automount.log</string>
+  <key>StandardOutPath</key>
+  <string>/tmp/kontentmanager.automount.log</string>
+</dict>
+</plist>
