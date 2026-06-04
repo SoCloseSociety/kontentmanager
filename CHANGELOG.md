@@ -3,7 +3,9 @@
 Toutes les évolutions notables de ce projet sont documentées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
-## [Unreleased]
+## [0.1.0] - 2026-06-04
+
+Première version publique.
 
 ### Ajouté
 

@@ -28,6 +28,26 @@ hash** et dédup automatique.
 > Conçu pour les créateurs qui jonglent entre plusieurs caméras et projets et veulent un offload
 > rapide, lisible et sûr — entièrement sur leur Mac.
 
+## Télécharger
+
+La dernière application macOS est sur la page
+[**Releases**](https://github.com/SoCloseSociety/kontentmanager/releases) (`KontentManager.dmg`).
+
+1. Ouvrez le `.dmg`, glissez **KontentManager** dans Applications.
+2. Premier lancement (signature ad-hoc, non notarisée) : **clic droit → Ouvrir**.
+3. Au premier branchement d'une carte, acceptez l'accès aux **volumes amovibles**.
+
+> Prérequis pour les vignettes vidéo, la lecture des métadonnées et la compression :
+> `brew install ffmpeg exiftool`. La navigation et l'import fonctionnent sans.
+
+## Captures
+
+| Supports | Galerie | Fichiers |
+|---|---|---|
+| ![Supports](docs/screenshots/01-supports.png) | ![Galerie](docs/screenshots/02-galerie.png) | ![Fichiers](docs/screenshots/03-fichiers.png) |
+
+_Captures à venir — voir [`docs/README.md`](docs/README.md)._
+
 ## Fonctionnalités
 
 - **Détection automatique des supports** (DiskArbitration) — même une carte déjà insérée au lancement.
