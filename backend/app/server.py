@@ -55,7 +55,16 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
         from app.core import config as config_mod
 
         run_daily_backup()
-        await cleanup_orphan_tmps(Path(config_mod.load().library_root))
+        from app.services import destinations as destinations_mod
+
+        # Sweep the internal library plus every mounted external destination: a crash mid-offload to
+        # an external drive leaves .kmtmp orphans the library-only sweep would never reach.
+        sweep_roots = [Path(config_mod.load().library_root)]
+        try:
+            sweep_roots += [Path(str(d["path"])) for d in destinations_mod.list_destinations()]
+        except Exception as exc:  # destination enumeration must never block startup
+            logger.warning("Destination sweep enumeration failed: {}", exc)
+        await cleanup_orphan_tmps(*sweep_roots)
         from app.services.compression import compression_service
 
         await compression_service.requeue_orphans()
@@ -87,6 +96,13 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(status_code=422, content=err("VALIDATION_FAILED", "validation failed", exc.errors()))
+
+    @app.exception_handler(Exception)
+    async def unhandled_handler(_: Request, exc: Exception) -> JSONResponse:
+        # Anything not modelled as a KMError must still come back in the {data, error} envelope so the
+        # frontend reads every failure the same way, instead of FastAPI's default 500 HTML/JSON shape.
+        logger.exception("Unhandled error: {}", exc)
+        return JSONResponse(status_code=500, content=err("INTERNAL_ERROR", "internal error"))
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

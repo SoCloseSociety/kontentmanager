@@ -14,13 +14,40 @@ from app.core.logger import logger
 from app.services.hasher import full_hash_sync_in_thread
 
 
-async def clear_sources(items: list[tuple[Path, str]]) -> dict[str, int]:
-    """items: (source_path, expected_content_hash). Returns counts. Never raises on a single failure."""
+def _within(path: Path, roots: list[Path]) -> bool:
+    """True if path resolves inside one of the allowed roots (mounted volumes)."""
+    if not roots:
+        return False
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    for root in roots:
+        try:
+            rr = root.resolve()
+        except OSError:
+            continue
+        if resolved == rr or rr in resolved.parents:
+            return True
+    return False
+
+
+async def clear_sources(items: list[tuple[Path, str]], allowed_roots: list[Path]) -> dict[str, int]:
+    """items: (source_path, expected_content_hash). Returns counts. Never raises on a single failure.
+
+    This is the only place in the app that deletes user files, so it is doubly guarded: the path must
+    resolve inside a currently-mounted volume (a buggy/forged payload cannot reach files elsewhere on
+    the system), AND its full content hash must still match the copy we verified during import.
+    """
     deleted = 0
     skipped = 0
     failed = 0
     for source, expected in items:
         try:
+            if not _within(source, allowed_roots):
+                logger.warning("Refusing to delete {}: outside any mounted volume", source)
+                skipped += 1
+                continue
             if not source.exists():
                 skipped += 1
                 continue
