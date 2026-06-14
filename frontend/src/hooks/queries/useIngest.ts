@@ -60,6 +60,16 @@ export function useRunIngest() {
   });
 }
 
+export function useCancelIngest() {
+  return useMutation({
+    mutationFn: (volume_uuid: string) =>
+      apiFetch<{ cancelling: boolean }>("/api/ingest/cancel", {
+        method: "POST",
+        body: JSON.stringify({ volume_uuid }),
+      }),
+  });
+}
+
 export function useClearSource() {
   return useMutation({
     mutationFn: (items: Array<{ source: string; content_hash: string }>) =>

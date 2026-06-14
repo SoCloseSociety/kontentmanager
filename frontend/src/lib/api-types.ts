@@ -128,6 +128,7 @@ export type IngestResult = {
   persisted: number;
   skipped_dupes: number;
   failed: number;
+  cancelled: boolean;
   destination_root: string;
   verified_sources: Array<{ source: string; content_hash: string }>;
 };

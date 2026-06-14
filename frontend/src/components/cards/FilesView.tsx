@@ -11,8 +11,9 @@ import {
   Loader2,
   Music,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
 import { useBrowseVolume } from "@/hooks/queries/useCards";
 import type { BrowseEntry } from "@/lib/api-types";
 
@@ -54,7 +55,7 @@ type Props = {
   path: string;
   setPath: (p: string) => void;
   selected: Set<string>;
-  onToggle: (rel: string) => void;
+  onToggle: (rel: string, isDir: boolean) => void;
   onPreview: (entry: BrowseEntry) => void;
 };
 
@@ -64,6 +65,10 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
   const browse = useBrowseVolume(volumeUuid, path);
   const crumbs = useMemo(() => (path ? path.split("/") : []), [path]);
   const data = browse.data;
+  // A flat DCIM dump can hold thousands of files; render in pages so the folder stays responsive.
+  const PAGE = 300;
+  const [visible, setVisible] = useState(PAGE);
+  useEffect(() => setVisible(PAGE), [path, volumeUuid]);
 
   return (
     <div className="flex flex-col gap-2">
@@ -100,7 +105,7 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
           ) : !data || data.entries.length === 0 ? (
             <div className="p-4 text-sm text-text-muted">Dossier vide.</div>
           ) : (
-            data.entries.map((e) => (
+            data.entries.slice(0, visible).map((e) => (
               <div
                 key={e.rel_path}
                 className={`grid grid-cols-[28px_1fr_90px_90px_110px] items-center gap-2 border-b border-border-subtle/40 px-3 py-1.5 text-sm hover:bg-bg-surface/40 ${
@@ -111,7 +116,8 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
                   type="checkbox"
                   className="accent-cyan-core"
                   checked={selected.has(e.rel_path)}
-                  onChange={() => onToggle(e.rel_path)}
+                  onChange={() => onToggle(e.rel_path, e.is_dir)}
+                  aria-label={`Selectionner ${e.name}`}
                 />
                 <button
                   onClick={() => (e.is_dir ? setPath(e.rel_path) : onPreview(e))}
@@ -133,6 +139,13 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
                 </span>
               </div>
             ))
+          )}
+          {data && data.entries.length > visible && (
+            <div className="flex justify-center p-2">
+              <Button variant="secondary" onClick={() => setVisible((v) => v + PAGE)}>
+                Charger plus ({data.entries.length - visible} restants)
+              </Button>
+            </div>
           )}
         </div>
       </div>

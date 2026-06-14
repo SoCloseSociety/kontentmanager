@@ -10,8 +10,9 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useCardGallery, useCards, useEjectCard, useUpsertMapping } from "@/hooks/queries/useCards";
-import { useDestinations, useRunIngest } from "@/hooks/queries/useIngest";
+import { useCancelIngest, useDestinations, useRunIngest } from "@/hooks/queries/useIngest";
 import { useProjects } from "@/hooks/queries/useProjects";
+import { useImportProgress } from "@/hooks/useImportProgress";
 import type { BrowseEntry, GalleryEntry } from "@/lib/api-types";
 import { toast } from "@/lib/toast";
 
@@ -49,11 +50,13 @@ export function CardLibrary() {
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Track which selected entries are folders (only the Files view can select those) so the import bar
+  // can be honest: a folder expands to many files on the backend.
+  const [selectedDirs, setSelectedDirs] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   // Render the grid in pages so a 2000-media card stays smooth to scroll.
   const PAGE = 120;
   const [visible, setVisible] = useState(PAGE);
-  useEffect(() => setVisible(PAGE), [category, search, uuid]);
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [destPath, setDestPath] = useState<string | null>(null);
@@ -62,7 +65,17 @@ export function CardLibrary() {
   const gallery = useCardGallery(uuid, "", view === "gallery");
   const destinations = useDestinations(projectId);
   const run = useRunIngest();
+  const cancelRun = useCancelIngest();
+  const progress = useImportProgress(run.isPending);
   const [destTouched, setDestTouched] = useState(false);
+  // Anchor index for shift-click range selection in the gallery.
+  const [anchor, setAnchor] = useState<number | null>(null);
+  // Reset paging AND the shift-select anchor when the filtered list changes: a stale anchor would
+  // index past the shorter list and crash the range loop.
+  useEffect(() => {
+    setVisible(PAGE);
+    setAnchor(null);
+  }, [category, search, uuid]);
 
   // Auto-pick a destination only until the user chooses one, so the 5s destinations refetch never
   // overwrites a manual choice. Prefer the project's backup drive when connected.
@@ -87,12 +100,46 @@ export function CardLibrary() {
       next.has(rel) ? next.delete(rel) : next.add(rel);
       return next;
     });
+  // Shift-click extends the selection from the last clicked tile to this one, so picking 200 of 2000
+  // is one drag-range instead of 200 clicks.
+  const onGalleryToggle = (index: number, shiftKey: boolean) => {
+    if (shiftKey && anchor !== null) {
+      const [lo, hi] = anchor < index ? [anchor, index] : [index, anchor];
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (let i = lo; i <= hi; i++) {
+          const item = filteredMedia[i];
+          if (item) next.add(item.rel_path);
+        }
+        return next;
+      });
+      return;
+    }
+    toggle(filteredMedia[index].rel_path);
+    setAnchor(index);
+  };
   const selectAllGallery = () =>
     setSelected((prev) => {
       const next = new Set(prev);
       for (const e of filteredMedia) next.add(e.rel_path);
       return next;
     });
+  // Files view toggle: mirror the dir-ness into selectedDirs so the count stays accurate.
+  const onFilesToggle = (rel: string, isDir: boolean) => {
+    toggle(rel);
+    if (isDir) {
+      setSelectedDirs((prev) => {
+        const next = new Set(prev);
+        next.has(rel) ? next.delete(rel) : next.add(rel);
+        return next;
+      });
+    }
+  };
+  const clearSelection = () => {
+    setSelected(new Set());
+    setSelectedDirs(new Set());
+    setAnchor(null);
+  };
 
   const thumb = (rel: string) => `/api/cards/${uuid}/thumb?path=${encodeURIComponent(rel)}`;
   const mediaUrl = (rel: string) => `/api/cards/${uuid}/media?path=${encodeURIComponent(rel)}`;
@@ -105,12 +152,23 @@ export function CardLibrary() {
       {
         onSuccess: (r) => {
           setResult({ persisted: r.persisted, failed: r.failed, skipped_dupes: r.skipped_dupes });
-          setSelected(new Set());
-          toast.success(`Import termine : ${r.persisted} fichiers`);
+          if (r.cancelled) {
+            toast.error(`Import annule : ${r.persisted} importes avant l'arret. Selection conservee.`);
+          } else if (r.failed > 0) {
+            // Keep the selection so the user can retry the failures without re-picking everything
+            // (re-importing the ones that succeeded is a no-op: they dedup away).
+            toast.error(`${r.failed} echec(s), ${r.persisted} importes. Selection conservee pour reessayer.`);
+          } else {
+            clearSelection();
+            const extra = r.skipped_dupes > 0 ? `, ${r.skipped_dupes} doublons ignores` : "";
+            toast.success(`Import termine : ${r.persisted} fichiers${extra}`);
+          }
           // Optionally remember this support for the project, so it is auto-detected next time.
-          if (remember && projectId) upsertMapping.mutate({ volume_uuid: uuid, project_id: projectId });
+          if (remember && projectId && !r.cancelled && r.failed === 0) {
+            upsertMapping.mutate({ volume_uuid: uuid, project_id: projectId });
+          }
         },
-        onError: () => toast.error("Import echoue (voir les Logs)"),
+        onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Import echoue (voir les Logs)"),
       },
     );
   };
@@ -184,6 +242,12 @@ export function CardLibrary() {
               </Button>
             )}
           </div>
+          {gallery.data?.truncated && (
+            <Card className="border-amber-500/30 bg-amber-500/5 text-xs text-amber-200/90">
+              Galerie limitee aux 2000 premiers medias : "Tout selectionner" ne couvre que ce qui est
+              affiche. Pour tout importer, passe en vue Fichiers et selectionne le dossier racine.
+            </Card>
+          )}
 
           {gallery.isPending ? (
             <Card className="flex items-center gap-2 text-sm text-text-muted">
@@ -193,7 +257,7 @@ export function CardLibrary() {
             <Card className="text-sm text-text-muted">Aucun media pour ce filtre.</Card>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-              {filteredMedia.slice(0, visible).map((e: GalleryEntry) => {
+              {filteredMedia.slice(0, visible).map((e: GalleryEntry, idx: number) => {
                 const sel = selected.has(e.rel_path);
                 return (
                   <div
@@ -201,9 +265,11 @@ export function CardLibrary() {
                     className={`group relative overflow-hidden rounded-2xl border bg-bg-surface p-2 ${sel ? "border-cyan-glow" : "border-border-subtle"}`}
                   >
                     <button
-                      onClick={() => toggle(e.rel_path)}
+                      onClick={(ev) => onGalleryToggle(idx, ev.shiftKey)}
                       className="absolute left-3 top-3 z-10 rounded bg-bg-void/70 p-0.5"
-                      title="Selectionner"
+                      aria-pressed={sel}
+                      aria-label={sel ? `Deselectionner ${e.name}` : `Selectionner ${e.name}`}
+                      title="Selectionner (Maj+clic pour une plage)"
                     >
                       <Check size={13} className={sel ? "text-cyan-glow" : "text-text-muted"} />
                     </button>
@@ -247,7 +313,7 @@ export function CardLibrary() {
           path={path}
           setPath={setPath}
           selected={selected}
-          onToggle={toggle}
+          onToggle={onFilesToggle}
           onPreview={(e: BrowseEntry) => setPreview({ src: viewSrc(e), name: e.name, kind: e.kind })}
         />
       )}
@@ -256,9 +322,48 @@ export function CardLibrary() {
       {selected.size > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-elevated/95 px-6 py-3 backdrop-blur-xl">
           <div className="mx-auto flex max-w-6xl flex-col gap-3">
+            {run.isPending && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-3 text-xs text-text-secondary">
+                  <span>Import en cours...</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono">
+                      {progress ? `${progress.done}/${progress.total}` : "preparation..."}
+                    </span>
+                    <button
+                      onClick={() => cancelRun.mutate(uuid)}
+                      disabled={cancelRun.isPending}
+                      className="rounded-md border border-border-subtle px-2 py-0.5 text-text-muted hover:border-rose-500/50 hover:text-rose-300 disabled:opacity-50"
+                    >
+                      {cancelRun.isPending ? "Arret..." : "Annuler"}
+                    </button>
+                  </div>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-border-subtle">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-violet-glow to-cyan-glow transition-[width] duration-300"
+                    style={{ width: progress && progress.total ? `${(progress.done / progress.total) * 100}%` : "8%" }}
+                  />
+                </div>
+                {progress?.filename && (
+                  <div className="truncate text-[10px] text-text-muted">{progress.filename}</div>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm">
-                <strong>{selected.size}</strong> element{selected.size > 1 ? "s" : ""} a importer
+                {(() => {
+                  const dirs = selectedDirs.size;
+                  const files = selected.size - dirs;
+                  const parts: string[] = [];
+                  if (files > 0) parts.push(`${files} fichier${files > 1 ? "s" : ""}`);
+                  if (dirs > 0) parts.push(`${dirs} dossier${dirs > 1 ? "s" : ""} entier${dirs > 1 ? "s" : ""}`);
+                  return (
+                    <>
+                      <strong>{parts.join(" + ")}</strong> a importer
+                    </>
+                  );
+                })()}
               </span>
               <div className="flex items-center gap-2">
                 {(!projectId || !destPath) && (
@@ -266,7 +371,7 @@ export function CardLibrary() {
                     {!projectId ? "Choisis un projet ->" : "Choisis une destination ->"}
                   </span>
                 )}
-                <Button variant="ghost" onClick={() => setSelected(new Set())}>Vider</Button>
+                <Button variant="ghost" onClick={clearSelection}>Vider</Button>
                 <Button onClick={launch} disabled={!projectId || !destPath || run.isPending}>
                   {run.isPending ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
                   Importer ({selected.size})
