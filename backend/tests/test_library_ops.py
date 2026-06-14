@@ -59,6 +59,28 @@ async def test_reassign_moves_file_and_updates_db(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_reassign_commits_valid_files_alongside_a_missing_id(tmp_path: Path) -> None:
+    """A bad entry in the batch (unknown id) must not prevent valid files being moved and committed."""
+    await init_db()
+    async with get_session() as s:
+        s.add(Project(id="prj_src", name="Source", slug="source"))
+        s.add(Project(id="prj_dst", name="Dest", slug="dest"))
+        await s.commit()
+
+    root = tmp_path / "lib"
+    a = await _make_file(root, "Sans client", "Source", "A.JPG", "prj_src")
+    b = await _make_file(root, "Sans client", "Source", "B.JPG", "prj_src")
+
+    result = await reassign_files([a, "fil_does_not_exist", b], "prj_dst")
+    assert result == {"moved": 2, "skipped": 1, "failed": 0}
+    async with get_session() as s:
+        for fid in (a, b):
+            row = await s.get(IngestedFile, fid)
+            assert row is not None and row.project_id == "prj_dst"  # both committed
+            assert Path(row.dest_path).exists()
+
+
+@pytest.mark.asyncio
 async def test_reassign_to_same_project_is_skipped(tmp_path: Path) -> None:
     await init_db()
     async with get_session() as s:

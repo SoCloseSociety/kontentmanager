@@ -12,6 +12,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from app.core.logger import logger
 from app.db.models import Client, IngestedFile, Project
 from app.db.session import get_session
 from app.services import formats
@@ -53,7 +54,9 @@ async def reassign_files(file_ids: list[str], target_project_id: str) -> dict[st
             src = Path(row.dest_path)
             try:
                 # Path layout is root/client/project/date/device/name (5 levels under root); keep the
-                # date and device folders, swap client + project.
+                # date and device folders, swap client + project. Every imported file follows this
+                # shape (built by ingest._dest_folder); a path too shallow raises IndexError below and
+                # is counted as failed rather than misfiled.
                 root = src.parents[4]
                 date_folder = src.parts[-3]
                 device_folder = src.parts[-2]
@@ -70,8 +73,12 @@ async def reassign_files(file_ids: list[str], target_project_id: str) -> dict[st
                     shutil.move(str(src), str(dest))
                 row.project_id = target_project_id
                 row.dest_path = str(dest)
+                # Commit per file: the move already happened on disk, so persisting immediately keeps
+                # the DB consistent with the filesystem even if a later file in the batch crashes.
+                await s.commit()
                 moved += 1
-            except (OSError, IndexError):
+            except (OSError, IndexError) as exc:
+                await s.rollback()
+                logger.warning("Reassign skipped for {}: {}", src, exc)
                 failed += 1
-        await s.commit()
     return {"moved": moved, "skipped": skipped, "failed": failed}
