@@ -43,6 +43,10 @@ class SlugCollisionError(ConflictError):
     code = "SLUG_COLLISION"
 
 
+class ImportInProgressError(ConflictError):
+    code = "IMPORT_IN_PROGRESS"
+
+
 class ValidationFailedError(KMError):
     code = "VALIDATION_FAILED"
     status = 422

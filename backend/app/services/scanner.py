@@ -71,6 +71,10 @@ class Scanner:
                 full = Path(dirpath) / fname
                 if formats.is_ignored(full):
                     continue
+                # Skip symlinks: stat() would follow them and we could copy a file living outside the
+                # volume. The browser already refuses to leave the mount; the import path must match.
+                if full.is_symlink():
+                    continue
                 try:
                     st = full.stat()
                 except OSError:

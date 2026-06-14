@@ -132,6 +132,18 @@ Index("idx_files_partial_hash", IngestedFile.partial_hash)
 Index("idx_files_content_hash", IngestedFile.content_hash)
 Index("idx_files_project", IngestedFile.project_id)
 
+# Dedup invariant enforced by the DB, not just app code: the same content (the FULL content_hash,
+# never the partial hash -- two distinct files can share a 1 MB header + size) cannot be ingested
+# twice, closing the check-then-insert race between two concurrent imports. Sidecars are exempt:
+# they carry no media of their own and must travel with every clip they accompany, so two
+# byte-identical sidecars (e.g. the same camera XML emitted per clip) are allowed.
+Index(
+    "uq_files_content",
+    IngestedFile.content_hash,
+    unique=True,
+    sqlite_where=IngestedFile.file_category != "sidecar",
+)
+
 
 class Tag(Base):
     __tablename__ = "tags"

@@ -104,9 +104,14 @@ async def _read_batch(binary: str, paths: list[Path]) -> dict[str, ExifData]:
     except OSError as exc:
         logger.warning("exiftool could not run for {} files: {}", len(paths), exc)
         return {str(p): ExifData() for p in paths}
+    # exiftool exits non-zero when ANY file in the batch warns (e.g. one truncated clip), yet still
+    # emits valid JSON for every healthy file. Discarding stdout on rc!=0 would wipe metadata for the
+    # whole 200-file batch over a single bad file, so we parse the output regardless and only the
+    # genuinely missing entries fall back to empty (via read_many's setdefault).
     if proc.returncode != 0:
-        logger.warning("exiftool failed rc={}: {}", proc.returncode, stderr.decode(errors="ignore")[:400])
-        return {str(p): ExifData() for p in paths}
+        logger.warning(
+            "exiftool rc={} (using partial output): {}", proc.returncode, stderr.decode(errors="ignore")[:400]
+        )
     try:
         data = json.loads(stdout.decode("utf-8", errors="ignore") or "[]")
     except json.JSONDecodeError:
@@ -159,12 +164,25 @@ def _i(v: Any) -> int | None:
 
 
 def _parse_date(v: Any) -> datetime | None:
+    """Parse an exiftool timestamp tolerantly.
+
+    exiftool emits dates as "YYYY:MM:DD HH:MM:SS" (or ISO with a 'T'), optionally with sub-seconds
+    (.123) and/or a timezone (+01:00). We normalise the date separators and parse just the core
+    stamp, ignoring trailing precision and offset, instead of a brittle fixed-length slice. A blank
+    or zeroed stamp (exiftool writes "0000:00:00 00:00:00" for missing dates) yields None.
+    """
     if not v:
         return None
-    s = str(v).replace(":", "-", 2)
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+    s = str(v).strip().replace("T", " ")
+    if not s or s.startswith("0000"):
+        return None
+    # Normalise the date part's separators independently of the time so an input already using dashes
+    # (ISO) is not corrupted in its HH:MM:SS. Then parse just the core stamp, ignoring frac/tz.
+    date_part, _, rest = s.partition(" ")
+    norm = f"{date_part.replace(':', '-')} {rest}".strip()
+    for fmt, n in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d", 10)):
         try:
-            return datetime.strptime(s[: len(fmt) + 2], fmt)
+            return datetime.strptime(norm[:n], fmt)
         except ValueError:
             continue
     return None
