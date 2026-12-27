@@ -27,18 +27,18 @@ function KindIcon({ kind }: { kind: string }) {
   const s = 16;
   switch (kind) {
     case "folder":
-      return <Folder size={s} className="text-cyan-glow" />;
+      return <Folder size={s} className="text-accent" />;
     case "video":
-      return <Film size={s} className="text-violet-glow" />;
+      return <Film size={s} className="text-accent" />;
     case "photo":
     case "raw":
-      return <Image size={s} className="text-emerald-400" />;
+      return <Image size={s} className="text-success" />;
     case "audio":
-      return <Music size={s} className="text-amber-400" />;
+      return <Music size={s} className="text-warning" />;
     case "document":
-      return <FileText size={s} className="text-sky-400" />;
+      return <FileText size={s} className="text-info" />;
     case "archive":
-      return <FileArchive size={s} className="text-orange-400" />;
+      return <FileArchive size={s} className="text-warning" />;
     default:
       return <File size={s} className="text-text-muted" />;
   }
@@ -68,7 +68,7 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
     <div className="flex flex-col gap-2">
       {/* Breadcrumb */}
       <div className="flex flex-wrap items-center gap-1 text-sm">
-        <button onClick={() => setPath("")} className="flex items-center gap-1 text-cyan-glow hover:underline">
+        <button onClick={() => setPath("")} className="flex items-center gap-1 text-accent hover:underline">
           <Home size={14} /> Racine
         </button>
         {crumbs.map((c, i) => (
@@ -81,12 +81,12 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
         ))}
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-border-subtle">
+      <div className="overflow-hidden rounded-[14px] border border-border-subtle bg-bg-deep">
         {/* Column header */}
-        <div className="grid grid-cols-[28px_minmax(0,1fr)_90px_90px_110px] items-center gap-2 border-b border-border-subtle bg-bg-void/40 px-3 py-2 text-[11px] uppercase tracking-wider text-text-muted">
+        <div className="grid grid-cols-[28px_minmax(0,1fr)_70px] sm:grid-cols-[28px_minmax(0,1fr)_90px_90px_110px] items-center gap-2 border-b border-border-subtle bg-bg-surface px-3 py-2 text-xs text-text-secondary">
           <input
             type="checkbox"
-            className="accent-cyan-core"
+            className="accent-accent"
             disabled={!data || data.entries.length === 0}
             checked={!!data && data.entries.length > 0 && data.entries.every((e) => selected.has(e.rel_path))}
             onChange={(ev) => {
@@ -96,9 +96,9 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
             aria-label="Sélectionner tout le dossier"
           />
           <span>Nom</span>
-          <span>Type</span>
+          <span className="hidden sm:block">Type</span>
           <span className="text-right">Taille</span>
-          <span className="text-right">Modifié</span>
+          <span className="hidden text-right sm:block">Modifié</span>
         </div>
 
         <div className="max-h-[55vh] overflow-y-auto">
@@ -114,13 +114,13 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
             data.entries.slice(0, visible).map((e) => (
               <div
                 key={e.rel_path}
-                className={`grid grid-cols-[28px_minmax(0,1fr)_90px_90px_110px] items-center gap-2 border-b border-border-subtle/40 px-3 py-1.5 text-sm hover:bg-bg-surface/40 ${
+                className={`grid grid-cols-[28px_minmax(0,1fr)_70px] sm:grid-cols-[28px_minmax(0,1fr)_90px_90px_110px] items-center gap-2 border-b border-border-subtle/40 px-3 py-1.5 text-sm hover:bg-bg-hover ${
                   e.already_imported ? "opacity-50" : ""
                 }`}
               >
                 <input
                   type="checkbox"
-                  className="accent-cyan-core"
+                  className="accent-accent"
                   checked={selected.has(e.rel_path)}
                   onChange={() => onToggle(e.rel_path, e.is_dir)}
                   aria-label={`Sélectionner ${e.name}`}
@@ -131,15 +131,15 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
                 >
                   <KindIcon kind={e.kind} />
                   <span className="truncate">{e.name}</span>
-                  {e.already_imported && <CheckCheck size={12} aria-label="Déjà importé" className="shrink-0 text-emerald-400" />}
+                  {e.already_imported && <CheckCheck size={12} aria-label="Déjà importé" className="shrink-0 text-success" />}
                 </button>
-                <span className="truncate text-xs text-text-muted">
+                <span className="hidden truncate text-xs text-text-muted sm:block">
                   {e.is_dir ? `${e.child_count ?? "?"} élém.` : kindLabel(e.kind)}
                 </span>
                 <span className="text-right text-xs text-text-muted">
                   {e.is_dir ? "" : formatBytes(e.size_bytes)}
                 </span>
-                <span className="flex items-center justify-end gap-1 text-right text-xs text-text-muted">
+                <span className="hidden items-center justify-end gap-1 text-right text-xs text-text-muted sm:flex">
                   {formatDate(e.mtime)}
                   {e.is_dir && <ChevronRight size={13} />}
                 </span>

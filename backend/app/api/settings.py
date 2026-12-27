@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -23,6 +23,8 @@ class SettingsUpdate(BaseModel):
     log_level: str | None = None
     sound_enabled: bool | None = None
     haptic_enabled: bool | None = None
+    notifications_enabled: bool | None = None
+    theme: Literal["system", "dark", "light"] | None = None
     check_updates_manually: bool | None = None
     cloud_enabled: bool | None = None
 

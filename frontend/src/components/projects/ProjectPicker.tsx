@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { ProjectCreateInline } from "./ProjectCreateInline";
 import { Button } from "@/components/ui/Button";
+import { fieldClass } from "@/components/ui/Input";
 import { useProjects } from "@/hooks/queries/useProjects";
 import { useClients } from "@/hooks/queries/useClients";
 import type { Project } from "@/lib/api-types";
@@ -31,13 +32,13 @@ export function ProjectPicker({ selectedId, onSelect }: Props) {
       value={`${group}-${p.id}`}
       keywords={[p.name, clientMap.get(p.client_id ?? "")?.name ?? ""]}
       onSelect={() => onSelect(p.id)}
-      className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm ${
-        selectedId === p.id ? "bg-violet-core/20 text-violet-glow" : "text-text-secondary hover:bg-bg-surface"
+      className={`flex cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-sm ${
+        selectedId === p.id ? "bg-accent/8 text-accent" : "text-text-secondary data-[selected=true]:bg-bg-hover hover:bg-bg-hover"
       }`}
     >
       <span
-        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-        style={{ backgroundColor: p.color_hex ?? "#8B5CF6" }}
+        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-accent"
+        style={{ backgroundColor: p.color_hex ?? undefined }}
       />
       <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{p.name}</span>
       <span className="truncate text-xs text-text-muted">
@@ -59,11 +60,11 @@ export function ProjectPicker({ selectedId, onSelect }: Props) {
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-border-subtle bg-bg-elevated/60 p-3 backdrop-blur-xl">
+    <div className="flex flex-col gap-2 rounded-[14px] border border-border-subtle bg-bg-deep p-3">
       <Command className="flex flex-col gap-1" label="Choix du projet" filter={(_value, query, keywords) => ((keywords ?? []).join(" ").toLowerCase().includes(query.trim().toLowerCase()) ? 1 : 0)}>
         <Command.Input
           placeholder="Rechercher un projet..."
-          className="w-full rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-cyan-glow"
+          className={`w-full ${fieldClass}`}
         />
         <Command.List className="mt-2 max-h-72 overflow-y-auto">
           {recents.length > 0 && (

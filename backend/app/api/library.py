@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -11,10 +12,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 
+from app.api.ingest import backup_root_error
 from app.api.schemas import FileOut, err, ok
-from app.db.models import IngestedFile
+from app.db.models import FileCopy, IngestedFile
 from app.db.session import get_session
-from app.services import formats
+from app.services import formats, integrity, manifest, second_copy
 from app.services.library_ops import reassign_files
 
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -27,6 +29,19 @@ class ReassignRequest(BaseModel):
 
 class RevealRequest(BaseModel):
     file_id: str
+
+
+class BackupRequest(BaseModel):
+    project_id: str
+    destination_root: str
+
+
+class CheckRequest(BaseModel):
+    project_id: str | None = None
+
+
+class ManifestRequest(BaseModel):
+    project_id: str
 
 
 @router.get("/files")
@@ -82,8 +97,6 @@ async def stats(project_id: str | None = None) -> dict[str, Any]:
 @router.post("/reveal")
 async def reveal(req: RevealRequest) -> dict[str, Any]:
     """Reveal a file in Finder so the user can see exactly where it lives on disk."""
-    import asyncio
-
     async with get_session() as s:
         row = await s.get(IngestedFile, req.file_id)
     if row is None:
@@ -114,3 +127,108 @@ async def media(file_id: str) -> FileResponse | dict[str, Any]:
         return err("FILE_MISSING_ON_DISK", "fichier absent du disque")
     media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+@router.get("/projects")
+async def project_cards() -> dict[str, Any]:
+    """Per project: files, bytes, files with a second copy and a few pictures for its cover."""
+    protected = (
+        select(FileCopy.file_id).where(FileCopy.healthy == 1).distinct().subquery()
+    )
+    totals = (
+        select(
+            IngestedFile.project_id,
+            func.count(IngestedFile.id),
+            func.coalesce(func.sum(IngestedFile.size_bytes), 0),
+            func.count(protected.c.file_id),
+        )
+        .outerjoin(protected, protected.c.file_id == IngestedFile.id)
+        .group_by(IngestedFile.project_id)
+    )
+    rank = (
+        func.row_number()
+        .over(partition_by=IngestedFile.project_id, order_by=IngestedFile.ingested_at.desc())
+        .label("rank")
+    )
+    pictures = (
+        select(IngestedFile.id, IngestedFile.project_id, rank)
+        .where(IngestedFile.file_category.in_(("video", "photo", "raw")))
+        .subquery()
+    )
+    async with get_session() as s:
+        rows = (await s.execute(totals)).all()
+        covers: dict[str, list[str]] = {}
+        for file_id, project_id in (
+            await s.execute(select(pictures.c.id, pictures.c.project_id).where(pictures.c.rank <= 4))
+        ).all():
+            covers.setdefault(project_id, []).append(file_id)
+    return ok(
+        [
+            {"project_id": pid, "files": n, "bytes": size, "protected": safe, "covers": covers.get(pid, [])}
+            for pid, n, size, safe in rows
+        ]
+    )
+
+
+@router.get("/protection")
+async def protection(project_id: str | None = None) -> dict[str, Any]:
+    """Second copies held by a project (or everything) and the outcome of the last integrity check."""
+    counts = await second_copy.protection(project_id)
+    return ok({**counts, "last_check": await integrity.last_check(project_id)})
+
+
+@router.post("/backup")
+async def backup(req: BackupRequest) -> dict[str, Any]:
+    """Copy to another disk whatever the project lacks there. Background; follow it with GET /backup."""
+    async with get_session() as s:
+        paths = (
+            await s.execute(select(IngestedFile.dest_path).where(IngestedFile.project_id == req.project_id))
+        ).scalars().all()
+    if not paths:
+        return err("PROJECT_EMPTY", "ce projet ne contient aucun fichier")
+    root = Path(req.destination_root)
+    problem = backup_root_error(root, *{Path(p).parent for p in paths})
+    if problem is not None:
+        return problem
+    return ok((await second_copy.start(req.project_id, root)).to_dict())
+
+
+@router.get("/backup")
+async def backup_runs() -> dict[str, Any]:
+    return ok(second_copy.list_runs())
+
+
+@router.post("/backup/{run_id}/cancel")
+async def cancel_backup(run_id: str) -> dict[str, Any]:
+    """Stops after the current clip. What is already copied is kept, a new run does the rest."""
+    return ok({"cancelling": second_copy.cancel(run_id)})
+
+
+@router.post("/check")
+async def start_check(req: CheckRequest) -> dict[str, Any]:
+    """Re-read every file and compare it with its import hash. Read-only; follow it with GET /check."""
+    return ok(integrity.start(req.project_id).to_dict())
+
+
+@router.get("/check")
+async def check_state() -> dict[str, Any]:
+    return ok(integrity.current())
+
+
+@router.post("/check/repair")
+async def repair() -> dict[str, Any]:
+    """Restore the damaged library files found by the last check from their second copies."""
+    return ok(integrity.start_repair().to_dict())
+
+
+@router.post("/check/cancel")
+async def cancel_check() -> dict[str, Any]:
+    return ok({"cancelling": integrity.cancel()})
+
+
+@router.post("/manifest")
+async def export_manifest(req: ManifestRequest) -> dict[str, Any]:
+    """Write an ASC MHL generation and a CSV listing into the project folder, then show it in Finder."""
+    result = await manifest.export_project(req.project_id)
+    await asyncio.create_subprocess_exec("open", "-R", str(Path(result["folders"][0]) / "ascmhl"))
+    return ok(result)

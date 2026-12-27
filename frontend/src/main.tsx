@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import "./styles/sonar-dark.css";
+import "./styles/house.css";
 import { App } from "./App";
 import { toast } from "@/lib/toast";
 

@@ -28,6 +28,8 @@ class Destination:
     writable: bool
     volume_uuid: str | None = None
     is_backup_target: bool = False
+    # Already holds rushes put there by the app: storage, not a card waiting to be offloaded.
+    has_library: bool = False
 
 
 def _usage(path: Path) -> tuple[int | None, int | None]:
@@ -59,6 +61,7 @@ def list_destinations(backup_volume_uuid: str | None = None) -> list[dict[str, o
             free_bytes=free,
             total_bytes=total,
             writable=os.access(library.parent if not library.exists() else library, os.W_OK),
+            has_library=library.is_dir(),
         )
     )
     seen.add(str(library))
@@ -87,6 +90,7 @@ def list_destinations(backup_volume_uuid: str | None = None) -> list[dict[str, o
                     writable=os.access(vol, os.W_OK),
                     volume_uuid=vol_uuid,
                     is_backup_target=bool(backup_volume_uuid and vol_uuid == backup_volume_uuid),
+                    has_library=target.is_dir(),
                 )
             )
             seen.add(str(vol))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -21,6 +22,9 @@ class AppConfig(BaseModel):
     log_level: str = Field(default="INFO")
     sound_enabled: bool = Field(default=True)
     haptic_enabled: bool = Field(default=True)
+    notifications_enabled: bool = Field(default=True)
+    # Kept here and not in the browser: the port changes at every launch, and localStorage with it.
+    theme: Literal["system", "dark", "light"] = Field(default="system")
     check_updates_manually: bool = Field(default=False)
     # Cloud upload (rclone) is the one feature that leaves the machine. Off by default; nothing is
     # ever uploaded unless the user enables this and explicitly triggers an upload.

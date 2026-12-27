@@ -6,10 +6,12 @@ import { MediaPreview } from "@/components/library/MediaPreview";
 import { ProjectPicker } from "@/components/projects/ProjectPicker";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Input";
+import { PageHead } from "@/components/ui/PageHead";
 import { useLibraryFiles, useReassignFiles } from "@/hooks/queries/useLibrary";
 import { useProjects } from "@/hooks/queries/useProjects";
 import type { FileRow } from "@/lib/api-types";
-import { kindLabel } from "@/lib/format";
+import { kindLabel, plural } from "@/lib/format";
 import { toast } from "@/lib/toast";
 
 function groupKey(f: FileRow): string {
@@ -95,49 +97,47 @@ export function ManualTriage() {
 
   return (
     <div className="flex flex-col gap-4 lg:h-[calc(100vh-64px)]">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Tri manuel</h1>
-          <p className="text-sm text-text-secondary">
-            Sélectionne des fichiers et déplace-les vers le bon projet. A = tout, I = inverser, Échap = vider.
-          </p>
-        </div>
-        <select
-          value={sourceProjectId}
-          onChange={(e) => {
-            setSourceProjectId(e.target.value);
-            setSelected(new Set());
-          }}
-          className="min-w-0 max-w-full rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm"
-        >
-          <option value="">Tous les fichiers</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
-      </header>
+      <PageHead
+        title="Tri"
+        action={
+          <Select
+            aria-label="Fichiers à trier"
+            value={sourceProjectId}
+            onChange={(e) => {
+              setSourceProjectId(e.target.value);
+              setSelected(new Set());
+            }}
+          >
+            <option value="">Tous les fichiers</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </Select>
+        }
+      >
+        Des fichiers dans le mauvais projet ? Sélectionne-les, choisis le bon, déplace.
+      </PageHead>
+
 
       <div className="grid flex-1 gap-4 lg:grid-cols-[220px_minmax(0,1fr)_220px] lg:overflow-hidden xl:grid-cols-[280px_minmax(0,1fr)_320px]">
         <div className="overflow-y-auto">
-          <div className="mb-2 text-xs font-medium uppercase tracking-wider text-text-muted">
-            Projet de destination
-          </div>
+          <div className="mb-2 text-sm font-semibold">Déplacer vers</div>
           <ProjectPicker selectedId={targetProjectId} onSelect={setTargetProjectId} />
         </div>
 
-        <div className="overflow-y-auto rounded-2xl border border-border-subtle bg-bg-elevated/40 p-3">
+        <div className="overflow-y-auto rounded-[14px] border border-border-subtle bg-bg-deep p-3">
           {files.length === 0 ? (
             <div className="flex h-full items-center justify-center text-center text-sm text-text-muted">
-              Aucun fichier importé. Importe des rushes depuis un support (menu Supports), puis reviens ici pour les retrier.
+              Rien à trier ici pour l'instant.
             </div>
           ) : (
             grouped.map(([key, items]) => (
               <div key={key} className="mb-4">
                 <button
                   onClick={() => selectGroup(items)}
-                  className="mb-2 flex items-center gap-2 font-display text-xs uppercase tracking-wider text-text-muted hover:text-cyan-glow"
+                  className="mb-2 flex items-center gap-2 text-left text-sm font-semibold hover:text-accent"
                 >
-                  {key} · {items.length} fichier{items.length > 1 ? "s" : ""}
+                  {key} · {plural(items.length, "fichier")}
                 </button>
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">
                   {items.map((f) => (
@@ -147,19 +147,19 @@ export function ManualTriage() {
                         toggle(f.id);
                         setPreview(f);
                       }}
-                      className={`relative overflow-hidden rounded-lg border-2 text-left transition-all ${
+                      className={`relative overflow-hidden rounded-[10px] border-2 text-left transition-all ${
                         selected.has(f.id)
-                          ? "border-cyan-glow"
-                          : "border-transparent hover:border-violet-core/40"
+                          ? "border-accent"
+                          : "border-transparent hover:border-accent/40"
                       }`}
                     >
                       <Thumb src={`/api/thumbnails/${f.id}`} name={f.original_name} kind={f.file_category} className="h-20" />
                       {selected.has(f.id) && (
-                        <span className="absolute right-1 top-1 rounded-full bg-cyan-glow p-0.5 text-bg-void">
+                        <span className="absolute right-1 top-1 rounded-full bg-accent p-0.5 text-bg-void">
                           <Check size={12} />
                         </span>
                       )}
-                      <div className="truncate bg-bg-surface px-1 py-0.5 font-mono text-[9px] text-text-muted">
+                      <div className="truncate bg-bg-surface px-1 py-0.5 font-mono text-xs text-text-muted">
                         {f.original_name}
                       </div>
                     </button>
@@ -180,7 +180,7 @@ export function ManualTriage() {
           )}
         </div>
 
-        <div className="overflow-y-auto rounded-2xl border border-border-subtle bg-bg-elevated/40 p-3">
+        <div className="overflow-y-auto rounded-[14px] border border-border-subtle bg-bg-deep p-3">
           {preview ? (
             <div className="flex flex-col gap-3">
               <Thumb
@@ -189,9 +189,9 @@ export function ManualTriage() {
                 kind={preview.file_category}
                 className="h-44"
               />
-              <div className="font-display text-sm font-semibold [overflow-wrap:anywhere]">{preview.original_name}</div>
+              <div className="text-sm font-semibold [overflow-wrap:anywhere]">{preview.original_name}</div>
               <div className="flex flex-wrap gap-2 text-xs text-text-muted">
-                <Badge tone="cyan">{kindLabel(preview.file_category)}</Badge>
+                <Badge tone="accent">{kindLabel(preview.file_category)}</Badge>
                 {preview.camera_model && <span>{preview.camera_model}</span>}
                 {preview.capture_date && <span>{preview.capture_date.slice(0, 10)}</span>}
               </div>
@@ -205,13 +205,14 @@ export function ManualTriage() {
         </div>
       </div>
 
-      <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-bg-elevated/70 px-4 py-3 backdrop-blur-xl">
+      <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-border-subtle bg-bg-elevated px-4 py-3 shadow-[var(--shadow-float)]">
         <div className="text-sm text-text-secondary">
-          {selected.size} fichier{selected.size > 1 ? "s" : ""} sélectionné{selected.size > 1 ? "s" : ""}
+          {selected.size === 0 ? "Aucun fichier sélectionné" : `${plural(selected.size, "fichier")} sélectionné${selected.size > 1 ? "s" : ""}`}
+          <span className="hidden text-text-muted lg:inline"> · A : tout, I : inverser, Échap : vider</span>
         </div>
         <Button disabled={selected.size === 0 || !targetProjectId || reassign.isPending} onClick={doAssign}>
           {reassign.isPending ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
-          Déplacer {selected.size} fichier{selected.size > 1 ? "s" : ""}
+          Déplacer
         </Button>
       </footer>
 
