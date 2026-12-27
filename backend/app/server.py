@@ -39,7 +39,7 @@ from app.core.logger import logger
 from app.db.backup import run_daily_backup
 from app.db.models import ScanSession
 from app.db.session import get_session, init_db
-from app.services import import_runs
+from app.services import import_runs, integrity, second_copy
 from app.services.copier import cleanup_orphan_tmps
 from app.services.disk_watcher import disk_watcher
 
@@ -111,6 +111,8 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
         logger.info("KontentManager backend started, version {}", __version__)
         yield
         await import_runs.shutdown()
+        await second_copy.shutdown()
+        await integrity.shutdown()
         for worker in workers:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)

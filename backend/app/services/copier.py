@@ -119,7 +119,7 @@ class Copier:
             # Verify the bytes that actually reached the disk, not the page cache. A flaky
             # SD-card->SSD copy can land corrupted without raising, so the reread bypasses the
             # cache (F_NOCACHE) after an fsync; otherwise it just rereads from RAM and proves nothing.
-            verify_hash = await asyncio.to_thread(_verify_on_disk, tmp)
+            verify_hash = await asyncio.to_thread(hash_on_disk, tmp)
             if verify_hash != src_hash.hexdigest():
                 raise CopyVerificationError(f"post-write reread mismatch for {req.source}")
 
@@ -213,11 +213,16 @@ def _carry_mtime(source: Path, dest: Path) -> None:
         logger.debug("Could not carry mtime to {}: {}", dest, exc)
 
 
-def _verify_on_disk(path: Path) -> str:
+def hash_on_disk(
+    path: Path,
+    on_bytes: Callable[[int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> str | None:
     """Hash the file as written on disk, bypassing the page cache (macOS F_NOCACHE) after an fsync.
 
     Runs in a worker thread. Reading through the cache would just rehash the bytes we just wrote from
     RAM and could never catch a silent on-disk corruption, which is the whole point of verification.
+    Returns None only when should_stop() interrupts the read.
     """
     fd = os.open(path, os.O_RDONLY)
     try:
@@ -237,6 +242,10 @@ def _verify_on_disk(path: Path) -> str:
             if not chunk:
                 break
             h.update(chunk)
+            if on_bytes is not None:
+                on_bytes(len(chunk))
+            if should_stop is not None and should_stop():
+                return None
         return h.hexdigest()
     finally:
         os.close(fd)

@@ -33,10 +33,10 @@ export function Lightbox({ item, onClose, onPrev, onNext }: Props) {
   const isAudio = item.kind === "audio";
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-bg-void/90 backdrop-blur-sm" onClick={onClose}>
+    <div role="dialog" aria-label={item.name} className="vitrine fixed inset-0 z-50 flex flex-col" onClick={onClose}>
       <div className="flex items-center justify-between gap-3 px-5 py-3">
-        <span className="truncate font-display text-sm font-semibold">{item.name}</span>
-        <button onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-text-muted hover:bg-bg-surface">
+        <span className="truncate text-sm font-semibold">{item.name}</span>
+        <button onClick={onClose} aria-label="Fermer" className="rounded-[10px] p-1 text-text-muted hover:bg-bg-surface">
           <X size={20} />
         </button>
       </div>

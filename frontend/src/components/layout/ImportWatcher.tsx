@@ -1,20 +1,43 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useImportRuns } from "@/hooks/queries/useIngest";
+import { useBackupRuns, useIntegrityCheck } from "@/hooks/queries/useProtection";
+import type { CheckRun } from "@/lib/api-types";
 import { summarizeRun } from "@/lib/import-summary";
+import { summarizeBackup, summarizeCheck, summarizeRepair, type Verdict } from "@/lib/protection-summary";
 import { toast } from "@/lib/toast";
 
 /** Views that reflect ingested state and must refresh once an import ends. */
-const STALE_AFTER_IMPORT = ["library", "library-stats", "browse", "gallery", "card-summary", "destinations", "cards"];
+const STALE_AFTER_IMPORT = ["library", "library-stats", "browse", "gallery", "card-summary", "destinations", "cards", "protection", "backup-runs", "import-history"];
 
-/** Follows imports from anywhere in the app: announces their end, and offers a way back to the
- *  running one when the user is on another page. */
+/** Announce each background run once, when it ends. Runs that were already over when the window opened
+ *  stay silent. A small copy can start and end between two polls, hence tracking the ended ones. */
+function useAnnounce<T extends { id: string; status: string }>(runs: T[] | undefined, summarize: (run: T) => Verdict) {
+  const qc = useQueryClient();
+  const ended = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!runs) return;
+    const over = runs.filter((r) => r.status !== "running");
+    if (ended.current) {
+      for (const run of over) {
+        if (ended.current.has(run.id)) continue;
+        const v = summarize(run);
+        toast[v.tone](v.text);
+        qc.invalidateQueries({ queryKey: ["protection"] });
+        qc.invalidateQueries({ queryKey: ["library-stats"] });
+      }
+    }
+    ended.current = new Set(over.map((r) => r.id));
+  }, [runs, summarize, qc]);
+}
+
+const announceRepair = (run: Omit<CheckRun, "status">): Verdict =>
+  summarizeRepair(run) ?? { tone: "info", text: "Réparation en cours" };
+
+/** Follows background work from anywhere in the app and announces its end. The top bar shows it live. */
 export function ImportWatcher() {
   const { data: runs = [] } = useImportRuns();
-  const { pathname } = useLocation();
   const qc = useQueryClient();
   const watching = useRef(new Set<string>());
 
@@ -30,20 +53,17 @@ export function ImportWatcher() {
     }
   }, [runs, qc]);
 
-  const elsewhere = runs.filter((r) => r.status === "running" && pathname !== `/cards/${r.volume_uuid}`);
-  if (elsewhere.length === 0) return null;
-  return (
-    <div className="fixed right-4 top-4 z-40 flex flex-col gap-2">
-      {elsewhere.map((r) => (
-        <Link
-          key={r.id}
-          to={`/cards/${r.volume_uuid}`}
-          className="flex items-center gap-2 rounded-full border border-cyan-core/40 bg-bg-elevated/95 px-3 py-1.5 text-xs text-cyan-glow shadow-lg backdrop-blur-xl"
-        >
-          <Loader2 size={13} className="animate-spin" />
-          Import {r.progress.done}/{r.progress.total || "..."}
-        </Link>
-      ))}
-    </div>
+  const { data: backups } = useBackupRuns();
+  const { data: check } = useIntegrityCheck();
+  useAnnounce(backups, summarizeBackup);
+  // A null check means "none yet", undefined means "not loaded".
+  const checks = useMemo(() => (check === undefined ? undefined : check ? [check] : []), [check]);
+  useAnnounce(checks, summarizeCheck);
+  const repairs = useMemo(
+    () => checks?.flatMap((c) => (c.repair_status ? [{ ...c, status: c.repair_status }] : [])),
+    [checks],
   );
+  useAnnounce(repairs, announceRepair);
+
+  return null;
 }

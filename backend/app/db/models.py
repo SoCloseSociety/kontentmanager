@@ -130,6 +130,34 @@ class IngestedFile(Base):
     project: Mapped[Project] = relationship(back_populates="files")
 
 
+class FileCopy(Base):
+    """A second, verified copy of a library file on another disk."""
+
+    __tablename__ = "file_copies"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    file_id: Mapped[str] = mapped_column(
+        ForeignKey("ingested_files.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    path: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    # Cleared when an integrity check finds the copy missing or damaged; the next run redoes it.
+    healthy: Mapped[int] = mapped_column(Integer, default=1)
+    verified_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class IntegrityCheck(Base):
+    """Outcome of a completed check. project_id is null for the whole library, and deliberately not a
+    foreign key: this history must never block the purge of a project."""
+
+    __tablename__ = "integrity_checks"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    project_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    ended_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    ok: Mapped[int] = mapped_column(Integer, default=0)
+    problems: Mapped[int] = mapped_column(Integer, default=0)
+    offline: Mapped[int] = mapped_column(Integer, default=0)
+
+
 Index("idx_files_partial_hash", IngestedFile.partial_hash)
 Index("idx_files_content_hash", IngestedFile.content_hash)
 Index("idx_files_project", IngestedFile.project_id)

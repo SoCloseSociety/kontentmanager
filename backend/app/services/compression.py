@@ -15,17 +15,18 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core import binaries
 from app.core.logger import logger
-from app.db.models import CompressionJob, IngestedFile
+from app.db.models import CompressionJob, FileCopy, IngestedFile
 from app.db.session import get_session
 from app.services import formats
 from app.services.events import bus
 from app.utils import fsnames
 from app.utils.clock import utcnow
 from app.utils.ids import new_id
+from app.utils.keep_awake import keep_awake
 
 H265_PRESETS = {
     "archive": ("slow", "22"),
@@ -159,7 +160,8 @@ class CompressionService:
         self._cancel_requested = False
 
         try:
-            await self._execute(job.id)
+            with keep_awake():
+                await self._execute(job.id)
         except JobCancelledError:
             await self._close(job.id, "cancelled", None)
         except Exception as exc:
@@ -331,6 +333,8 @@ class CompressionService:
                 existing.content_hash = content
                 existing.partial_hash = partial
                 existing.size_bytes = size_bytes
+                # Second copies hold the previous encode.
+                await s.execute(update(FileCopy).where(FileCopy.file_id == existing.id).values(healthy=0))
                 await s.commit()
                 return existing.id
             file_id = new_id("fil_")

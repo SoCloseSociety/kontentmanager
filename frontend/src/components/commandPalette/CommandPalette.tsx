@@ -1,12 +1,50 @@
 import { Command } from "cmdk";
-import { ArrowLeftRight, Boxes, Database, FolderOpen, Layers, LayoutDashboard, Plus, ScrollText, Settings, Zap } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Boxes,
+  Database,
+  FolderOpen,
+  HardDrive,
+  History,
+  House,
+  Plus,
+  Settings,
+  ShieldCheck,
+  SunMoon,
+  Zap,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
+import { useCards } from "@/hooks/queries/useCards";
+import { useStartCheck } from "@/hooks/queries/useProtection";
+import { useProjects } from "@/hooks/queries/useProjects";
+import { useUpdateSettings } from "@/hooks/queries/useSettings";
+import { onPaletteOpen } from "@/lib/palette";
+
+type Icon = React.ComponentType<{ size?: number; className?: string }>;
+
+const PAGES: Array<[string, string, Icon]> = [
+  ["/", "Accueil", House],
+  ["/cards", "Supports", HardDrive],
+  ["/projects", "Projets", FolderOpen],
+  ["/library", "Librairie", Database],
+  ["/triage", "Tri manuel", ArrowLeftRight],
+  ["/compression", "Compression", Zap],
+  ["/clients", "Clients", Boxes],
+  ["/logs", "Historique", History],
+  ["/settings", "Réglages", Settings],
+];
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
+  const { data: cards = [] } = useCards();
+  const { data: projects = [] } = useProjects(true);
+  const check = useStartCheck();
+  const settings = useUpdateSettings();
 
+  useEffect(() => onPaletteOpen(() => setOpen(true)), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -22,48 +60,68 @@ export function CommandPalette() {
 
   if (!open) return null;
 
-  const go = (path: string) => {
+  const run = (action: () => void) => () => {
     setOpen(false);
-    navigate(path);
+    action();
   };
+  const group = "text-xs text-text-muted [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5";
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-bg-void/80 pt-32 backdrop-blur-sm"
-      onClick={() => setOpen(false)}
-    >
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[12vh]" onClick={() => setOpen(false)}>
       <div
-        className="w-full max-w-lg rounded-2xl border border-border-default bg-bg-elevated/95 shadow-[0_24px_80px_rgba(139,92,246,0.3)]"
+        role="dialog"
+        aria-label="Recherche"
+        className="w-full max-w-lg overflow-hidden rounded-[14px] border border-border-default bg-bg-elevated shadow-[var(--shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <Command label="Command palette" className="flex flex-col">
+        <Command label="Recherche">
           <Command.Input
             autoFocus
-            placeholder="Que veux-tu faire ?"
-            className="w-full border-b border-border-subtle bg-transparent px-4 py-3 text-sm text-text-primary outline-none placeholder:text-text-muted"
+            placeholder="Un support, un projet, une action..."
+            className="w-full border-b border-border-subtle bg-transparent px-4 py-3.5 text-sm text-text-primary outline-none placeholder:text-text-muted"
           />
-          <Command.List className="max-h-96 overflow-y-auto p-2">
-            <Command.Empty className="px-3 py-4 text-sm text-text-muted">
-              Aucun résultat.
-            </Command.Empty>
-            <Command.Group heading="Navigation" className="text-xs text-text-muted">
-              <Item onSelect={() => go("/")} icon={LayoutDashboard} label="Dashboard" />
-              <Item onSelect={() => go("/projects")} icon={FolderOpen} label="Projets" />
-              <Item onSelect={() => go("/clients")} icon={Boxes} label="Clients" />
-              <Item onSelect={() => go("/cards")} icon={Layers} label="Supports" />
-              <Item onSelect={() => go("/triage")} icon={ArrowLeftRight} label="Tri manuel" />
-              <Item onSelect={() => go("/library")} icon={Database} label="Librairie" />
-              <Item onSelect={() => go("/compression")} icon={Zap} label="Compression" />
-              <Item onSelect={() => go("/settings")} icon={Settings} label="Réglages" />
-              <Item onSelect={() => go("/logs")} icon={ScrollText} label="Logs" />
-            </Command.Group>
-            <Command.Group heading="Actions" className="mt-2 text-xs text-text-muted">
+          <Command.List className="max-h-[56vh] overflow-y-auto p-2">
+            <Command.Empty className="px-3 py-4 text-sm text-text-muted">Aucun résultat.</Command.Empty>
+            {cards.length > 0 && (
+              <Command.Group heading="Supports branchés" className={group}>
+                {cards.map((c) => (
+                  <Item
+                    key={c.volume_uuid}
+                    id={`card ${c.volume_uuid}`}
+                    icon={HardDrive}
+                    label={`Importer ${c.volume_name ?? "ce support"}`}
+                    onSelect={run(() => navigate(`/cards/${c.volume_uuid}`))}
+                  />
+                ))}
+              </Command.Group>
+            )}
+            <Command.Group heading="Actions" className={group}>
+              <Item id="new" icon={Plus} label="Nouveau projet" onSelect={run(() => navigate("/projects?new=1"))} />
               <Item
-                onSelect={() => go("/projects?new=1")}
-                icon={Plus}
-                label="Nouveau projet"
+                id="check"
+                icon={ShieldCheck}
+                label="Contrôler toute la bibliothèque"
+                onSelect={run(() => check.mutate(null, { onSuccess: () => navigate("/settings#integrite") }))}
+              />
+              <Item
+                id="theme"
+                icon={SunMoon}
+                label="Changer de thème clair / sombre"
+                onSelect={run(() => settings.mutate({ theme: document.documentElement.dataset.theme === "light" ? "dark" : "light" }))}
               />
             </Command.Group>
+            <Command.Group heading="Aller à" className={group}>
+              {PAGES.map(([to, label, icon]) => (
+                <Item key={to} id={`page ${to}`} icon={icon} label={label} onSelect={run(() => navigate(to))} />
+              ))}
+            </Command.Group>
+            {projects.length > 0 && (
+              <Command.Group heading="Projets" className={group}>
+                {projects.map((p) => (
+                  <Item key={p.id} id={`project ${p.id}`} icon={FolderOpen} label={p.name} onSelect={run(() => navigate(`/projects/${p.id}`))} />
+                ))}
+              </Command.Group>
+            )}
           </Command.List>
         </Command>
       </div>
@@ -71,22 +129,17 @@ export function CommandPalette() {
   );
 }
 
-function Item({
-  icon: Icon,
-  label,
-  onSelect,
-}: {
-  icon: React.ComponentType<{ size?: number }>;
-  label: string;
-  onSelect: () => void;
-}) {
+function Item({ id, icon: Icon, label, onSelect }: { id: string; icon: Icon; label: string; onSelect: () => void }) {
   return (
     <Command.Item
+      // cmdk matches on keywords and highlights by value: two homonyms must not share one.
+      value={id}
+      keywords={[label]}
       onSelect={onSelect}
-      className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm text-text-secondary aria-selected:bg-violet-core/15 aria-selected:text-violet-glow"
+      className="flex cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-sm text-text-secondary aria-selected:bg-accent/8 aria-selected:text-text-primary"
     >
-      <Icon size={16} />
-      <span>{label}</span>
+      <Icon size={16} className="shrink-0" />
+      <span className="min-w-0 truncate">{label}</span>
     </Command.Item>
   );
 }

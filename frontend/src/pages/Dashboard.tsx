@@ -1,185 +1,206 @@
-import { motion } from "framer-motion";
-import { FolderInput, HardDrive, Images, Layers, Library as LibraryIcon, Loader2, Zap } from "lucide-react";
+import { ArrowRight, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { Button } from "@/components/ui/Button";
+import { OffloadScene, type Station } from "@/components/home/OffloadScene";
+import { ProjectCover } from "@/components/projects/ProjectCover";
+import { buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { SonarPing } from "@/components/ui/SonarPing";
-import { LogoMark } from "@/components/ui/Logo";
-import { useCards, useCardSummary } from "@/hooks/queries/useCards";
-import { pendingJobCount, useCompressionJobs } from "@/hooks/queries/useCompression";
+import { DiskIcon } from "@/components/ui/DiskIcon";
+import { Gauge } from "@/components/ui/Gauge";
+import { useCards } from "@/hooks/queries/useCards";
+import { useDestinations, useImportRuns } from "@/hooks/queries/useIngest";
+import { useLibraryStats, useProjectStats } from "@/hooks/queries/useLibrary";
 import { useProjects } from "@/hooks/queries/useProjects";
-import type { Card as CardType } from "@/lib/api-types";
-import { formatBytes, kindLabel, plural } from "@/lib/format";
+import { useBackupRuns, useProtection } from "@/hooks/queries/useProtection";
+import { useMissingTools } from "@/hooks/queries/useSettings";
+import { formatBytes, plural } from "@/lib/format";
+import { nextTasks, type Task } from "@/lib/journey";
 
-function countLabel(category: string, n: number): string {
-  if (category === "raw" || category === "audio") return `${n} ${kindLabel(category)}`;
-  return plural(n, kindLabel(category).toLowerCase());
-}
-
-function SupportCard({ card }: { card: CardType }) {
-  const summary = useCardSummary(card.volume_uuid);
-  return (
-    <Card className="flex flex-col gap-3">
-      <div className="flex items-center gap-3">
-        <HardDrive size={22} className="text-cyan-glow" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-display text-lg font-semibold">{card.volume_name ?? "Volume"}</div>
-          <div className="text-xs text-text-muted">
-            {card.device_model ?? "support"} · {formatBytes(card.size_bytes)}
-          </div>
-        </div>
-      </div>
-
-      {summary.isPending ? (
-        <div className="flex items-center gap-2 text-sm text-text-muted">
-          <Loader2 size={14} className="animate-spin" /> Analyse du contenu...
-        </div>
-      ) : summary.data ? (
-        <>
-          <div className="flex items-baseline gap-2">
-            <span className="font-display text-2xl font-semibold">{summary.data.total_files}</span>
-            <span className="text-sm text-text-secondary">fichier{summary.data.total_files > 1 ? "s" : ""} · {formatBytes(summary.data.total_bytes)}</span>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {Object.entries(summary.data.by_category).map(([cat, n]) => (
-              <span key={cat} className="rounded-full bg-bg-void/50 px-2 py-0.5 text-xs text-text-secondary">
-                {countLabel(cat, n)}
-              </span>
-            ))}
-          </div>
-        </>
-      ) : (
-        <div className="text-sm text-text-muted">Résumé indisponible.</div>
-      )}
-
-      <div className="mt-1 flex gap-2">
-        <Link to={`/cards/${card.volume_uuid}`} className="flex-1">
-          <Button variant="secondary" className="w-full">
-            <FolderInput size={14} /> Parcourir &amp; importer
-          </Button>
-        </Link>
-      </div>
-    </Card>
-  );
-}
+const TODO_SHOWN = 5;
 
 export function Dashboard() {
   const cards = useCards();
+  const { data: runs = [] } = useImportRuns();
+  const { data: backups = [] } = useBackupRuns();
   const projects = useProjects();
-  const jobs = useCompressionJobs();
+  const stats = useProjectStats();
+  const { data: library } = useLibraryStats();
+  const { data: protection } = useProtection();
+  const { data: destinations = [] } = useDestinations();
+  const missingTools = useMissingTools();
 
   const connected = cards.data ?? [];
   const active = (projects.data ?? []).filter((p) => p.status === "active");
-  const queued = pendingJobCount(jobs.data ?? []);
-  const hasCard = connected.length > 0;
+  // Before the first answers, "nothing to do" and "create a project" would both be guesses.
+  const ready = cards.isSuccess && projects.isSuccess && stats.isSuccess && !!protection;
+  const tasks = ready
+    ? nextTasks({
+        cards: connected,
+        runs,
+        projects: active,
+        stats: stats.data,
+        protection,
+        destinations,
+        missingTools,
+        now: Date.now(),
+      })
+    : [];
+  const [next, ...others] = tasks;
+
+  const importing = runs.find((r) => r.status === "running");
+  const securing = backups.find((r) => r.status === "running");
+  const percent = (done: number, total: number) => (total ? Math.min(100, (done / total) * 100) : 0);
+  const internal = destinations.find((d) => d.kind === "internal");
+  const used = internal?.total_bytes ? 100 - percent(internal.free_bytes ?? 0, internal.total_bytes) : 0;
+  const files = library?.count ?? 0;
+  const share = protection?.total ? Math.floor(percent(protection.protected, protection.total)) : 0;
+
+  const cardStation: Station =
+    connected.length === 0
+      ? { title: "Branche un support", detail: "Carte SD, clé USB ou SSD", to: "/cards", state: "off", level: 0 }
+      : {
+          title: connected.length === 1 ? (connected[0].volume_name ?? "Support") : plural(connected.length, "support"),
+          detail: connected.length === 1 ? formatBytes(connected[0].size_bytes) : connected.map((c) => c.volume_name ?? "?").join(", "),
+          to: connected.length === 1 ? `/cards/${connected[0].volume_uuid}` : "/cards",
+          state: "on",
+          level: 100,
+        };
+  const libraryStation: Station = {
+    title: files > 0 ? plural(files, "fichier") : "Vide pour l'instant",
+    detail: files > 0 ? formatBytes(library?.total_bytes) : "Tes imports arrivent ici",
+    to: "/library",
+    state: files > 0 ? "on" : "off",
+    level: used,
+  };
+  const backupStation: Station =
+    files === 0
+      ? { title: "Rien à protéger", detail: "Sur un autre disque", to: "/projects", state: "off", level: 0 }
+      : {
+          title: share === 100 ? "Tout est en double" : `${share} % en double`,
+          detail: share === 100 ? "Rien n'est perdu si un disque lâche" : `${plural((protection?.total ?? 0) - (protection?.protected ?? 0), "fichier")} en un exemplaire`,
+          to: others.concat(next ?? []).find((t) => t.id === "protect")?.to ?? "/projects",
+          state: share === 100 ? "ok" : "warn",
+          level: share,
+        };
+
+  const recent = active
+    .map((p) => ({ project: p, stats: stats.data?.find((x) => x.project_id === p.id) }))
+    .slice(0, 4);
 
   return (
-    <div className="flex flex-col gap-6">
-      <motion.section
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        className="flex flex-wrap items-center gap-4 rounded-2xl border border-border-subtle bg-bg-elevated/60 px-5 py-4 backdrop-blur-xl"
-      >
-        {hasCard ? (
-          <>
-            <SonarPing size={40} />
-            <div className="min-w-0 flex-1 basis-36">
-              <h1 className="font-display text-xl font-semibold">
-                {plural(connected.length, "support")} connecté{connected.length > 1 ? "s" : ""}
-              </h1>
-              <p className="truncate text-sm text-text-secondary">
-                {connected.map((c) => c.volume_name ?? c.volume_uuid).join(" · ")}
-              </p>
-            </div>
-            <Link to="/cards">
-              <Button variant="secondary">Gérer</Button>
-            </Link>
-          </>
-        ) : (
-          <>
-            <LogoMark size={40} />
-            <div className="min-w-0 flex-1 basis-36">
-              <h1 className="font-display text-xl font-semibold">En attente d'un support</h1>
-              <p className="text-sm text-text-secondary">
-                Branche une carte SD, une clé USB ou un SSD externe. KontentManager détecte tout seul.
-              </p>
-            </div>
-          </>
-        )}
-      </motion.section>
+    <div className="flex flex-col gap-4">
+      <section className="vitrine overflow-hidden rounded-[14px] border border-border-subtle">
+        <h1 className="sr-only">Accueil</h1>
+        <div className="p-3 sm:p-6">
+          <OffloadScene
+            card={cardStation}
+            library={libraryStation}
+            backup={backupStation}
+            copying={importing ? percent(importing.progress.bytes_done, importing.progress.bytes_total) : null}
+            securing={securing ? percent(securing.bytes_done, securing.bytes_total) : null}
+          />
+        </div>
+        <div className="flex min-h-[76px] flex-wrap items-center gap-3 border-t border-border-subtle bg-bg-deep/80 px-4 py-3 sm:px-6">
+          {next ? (
+            <>
+              <div className="min-w-0 flex-1 basis-60">
+                <div className="font-semibold [overflow-wrap:anywhere]">{next.title}</div>
+                <div className="text-sm text-text-secondary">{next.detail}</div>
+              </div>
+              <Link to={next.to} className={buttonClass("primary")}>
+                {next.action} <ArrowRight size={15} />
+              </Link>
+            </>
+          ) : (
+            ready && (
+              <div className="flex items-center gap-2.5">
+                <CircleCheck size={19} className="shrink-0 text-success" />
+                <div>
+                  <div className="font-semibold">Tout est en ordre</div>
+                  <div className="text-sm text-text-secondary">Branche un support pour commencer un import.</div>
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      </section>
 
-      {/* First-run onboarding: 3 steps when nothing is connected yet. */}
-      {!hasCard && (
-        <section className="grid gap-3 sm:grid-cols-3">
-          {[
-            { n: "1", t: "Branche un support", d: "Carte SD, USB ou SSD. Détection automatique." },
-            { n: "2", t: "Parcours & sélectionne", d: "Galerie ou Fichiers, visionne, coche ce que tu veux." },
-            { n: "3", t: "Importe vers un projet", d: "Copie vérifiée par hash, vers l'interne ou ton disque." },
-          ].map((s) => (
-            <Card key={s.n} className="flex flex-col gap-1">
-              <span className="font-display text-2xl font-semibold text-violet-glow">{s.n}</span>
-              <span className="font-display text-sm font-semibold">{s.t}</span>
-              <span className="text-xs text-text-muted">{s.d}</span>
-            </Card>
-          ))}
-        </section>
-      )}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <Card className="flex flex-col gap-3">
+          <h2 className="font-semibold">Ensuite</h2>
+          {others.length === 0 ? (
+            <p className="text-sm text-text-secondary">Rien d'autre à faire.</p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {others.slice(0, TODO_SHOWN).map((t) => (
+                <TaskRow key={t.id} task={t} />
+              ))}
+            </ul>
+          )}
+        </Card>
 
-      {/* Per-support content + quick actions */}
-      {hasCard && (
+        <Card className="flex flex-col gap-3">
+          <h2 className="font-semibold">Disques</h2>
+          <ul className="flex flex-col gap-3">
+            {destinations.map((d) => (
+              <li key={d.path} className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-2 text-sm">
+                  <DiskIcon kind={d.kind} />
+                  <span className="min-w-0 flex-1 truncate">{d.kind === "internal" ? "Ce Mac" : d.label}</span>
+                  <span className="shrink-0 font-mono text-xs text-text-secondary">
+                    {d.writable ? `${formatBytes(d.free_bytes)} libres` : "Lecture seule"}
+                  </span>
+                </div>
+                {d.writable && <Gauge free={d.free_bytes} total={d.total_bytes} />}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+
+      {recent.length > 0 && (
         <section className="flex flex-col gap-3">
-          <h2 className="font-display text-sm uppercase tracking-wider text-text-muted">Supports connectés</h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {connected.map((c) => (
-              <SupportCard key={c.volume_uuid} card={c} />
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-semibold">Projets récents</h2>
+            <Link to="/projects" className="text-sm text-text-secondary hover:text-accent">
+              Tous les projets
+            </Link>
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-4">
+            {recent.map(({ project, stats: s }) => (
+              <Link
+                key={project.id}
+                to={`/projects/${project.id}`}
+                className="min-w-0 overflow-hidden rounded-[14px] border border-border-subtle bg-bg-deep transition-colors hover:border-accent"
+              >
+                <ProjectCover covers={s?.covers ?? []} color={project.color_hex} />
+                <div className="p-3">
+                  <div className="truncate font-semibold">{project.name}</div>
+                  <div className="text-sm text-text-secondary">
+                    {s ? `${plural(s.files, "fichier")} · ${formatBytes(s.bytes)}` : "Vide"}
+                  </div>
+                </div>
+              </Link>
             ))}
           </div>
         </section>
       )}
-
-      {/* Stats + quick actions */}
-      <section className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <Link to="/projects">
-          <Card className="h-full transition-colors hover:border-violet-core/50">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-sm text-text-secondary">Projets actifs</span>
-              <Layers size={18} className="text-violet-glow" />
-            </div>
-            <div className="font-display text-3xl font-semibold">{active.length}</div>
-          </Card>
-        </Link>
-        <Link to="/cards">
-          <Card className="h-full transition-colors hover:border-cyan-core/50">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm text-text-secondary">Supports</span>
-              <HardDrive size={18} className="text-cyan-glow" />
-            </div>
-            <div className="font-display text-3xl font-semibold">{connected.length}</div>
-          </Card>
-        </Link>
-        <Link to="/library">
-          <Card className="h-full transition-colors hover:border-emerald-500/50">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm text-text-secondary">Librairie</span>
-              <LibraryIcon size={18} className="text-emerald-400" />
-            </div>
-            <div className="flex items-center gap-1 font-display text-lg font-semibold">
-              <Images size={18} /> Parcourir
-            </div>
-          </Card>
-        </Link>
-        <Link to="/compression">
-          <Card className="h-full transition-colors hover:border-warning/50">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm text-text-secondary">File de compression</span>
-              <Zap size={18} className="text-warning" />
-            </div>
-            <div className="font-display text-3xl font-semibold">{queued}</div>
-          </Card>
-        </Link>
-      </section>
     </div>
+  );
+}
+
+function TaskRow({ task }: { task: Task }) {
+  const Icon = task.tone === "warning" ? TriangleAlert : Info;
+  return (
+    <li>
+      <Link to={task.to} className="group -mx-2 flex items-start gap-3 rounded-[10px] px-2 py-2 hover:bg-bg-hover">
+        <Icon size={17} className={`mt-0.5 shrink-0 ${task.tone === "warning" ? "text-warning" : "text-text-muted"}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium [overflow-wrap:anywhere]">{task.title}</span>
+          <span className="block text-sm text-text-secondary">{task.detail}</span>
+        </span>
+        <span className="mt-0.5 hidden shrink-0 text-sm text-text-secondary group-hover:text-accent sm:block">{task.action}</span>
+      </Link>
+    </li>
   );
 }

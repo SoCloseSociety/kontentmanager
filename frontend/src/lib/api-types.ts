@@ -122,6 +122,8 @@ export type Destination = {
   writable: boolean;
   volume_uuid: string | null;
   is_backup_target: boolean;
+  /** Already holds rushes put there by the app. */
+  has_library: boolean;
 };
 
 export type IngestResult = {
@@ -134,6 +136,72 @@ export type IngestResult = {
   verified_count: number;
 };
 
+export type BackupRun = {
+  id: string;
+  project_id: string;
+  root: string;
+  status: "running" | "done" | "cancelled" | "failed";
+  done: number;
+  total: number;
+  bytes_done: number;
+  bytes_total: number;
+  copied: number;
+  failed: number;
+  error: string | null;
+};
+
+export type CheckProblem = {
+  file_id: string;
+  name: string;
+  path: string;
+  state: "corrupted" | "missing" | "unreadable";
+  where: "library" | "copy";
+};
+
+export type CheckRun = {
+  id: string;
+  project_id: string | null;
+  status: "running" | "done" | "cancelled" | "failed";
+  done: number;
+  total: number;
+  bytes_done: number;
+  bytes_total: number;
+  filename: string;
+  ok: number;
+  corrupted: number;
+  missing: number;
+  unreadable: number;
+  offline: number;
+  problems: CheckProblem[];
+  repair_status: "running" | "done" | null;
+  repaired: number;
+  unrepaired: number;
+};
+
+export type Protection = {
+  total: number;
+  protected: number;
+  last_check: { ended_at: string; ok: number; problems: number; offline: number } | null;
+};
+
+export type ProjectStats = {
+  project_id: string;
+  files: number;
+  bytes: number;
+  protected: number;
+  covers: string[];
+};
+
+export type PastImport = {
+  id: string;
+  volume_name: string | null;
+  started_at: string;
+  ended_at: string | null;
+  total_files: number | null;
+  total_bytes: number | null;
+  status: string | null;
+};
+
 export type ImportRun = {
   id: string;
   volume_uuid: string;
@@ -144,6 +212,8 @@ export type ImportRun = {
   error: { code: string; message: string } | null;
   clear_status: "running" | "done" | null;
   clear_result: { deleted: number; skipped: number; failed: number } | null;
+  /** null when no second copy was asked for; a bare status until it is launched. */
+  backup: BackupRun | { root: string; status: "waiting" | "failed"; error: string | null } | null;
 };
 
 export type CompressionJob = {

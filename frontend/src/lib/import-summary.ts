@@ -14,7 +14,7 @@ export type ImportSummary = { tone: "success" | "error"; text: string; clean: bo
 export function summarizeRun(run: ImportRun): ImportSummary {
   const r = run.result;
   if (run.status === "failed" || !r) {
-    return { tone: "error", clean: false, text: run.error?.message ?? "Import échoué (voir les Logs)" };
+    return { tone: "error", clean: false, text: run.error?.message ?? "Import échoué (voir l'Historique)" };
   }
   const copied = plural(r.persisted, "fichier");
   if (r.stopped_reason) {

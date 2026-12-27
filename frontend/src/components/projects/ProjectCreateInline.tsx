@@ -1,19 +1,19 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
+import { fieldClass, Input, Select } from "@/components/ui/Input";
 import { useCreateClient, useClients } from "@/hooks/queries/useClients";
 import { useCreateProject } from "@/hooks/queries/useProjects";
 
 const PALETTE = [
-  "#8B5CF6",
-  "#06B6D4",
-  "#10B981",
-  "#F59E0B",
-  "#EF4444",
-  "#A78BFA",
-  "#22D3EE",
-  "#3B82F6",
+  ["#7C8CFF", "Violet"],
+  ["#45C9E6", "Cyan"],
+  ["#34E5A0", "Menthe"],
+  ["#E8B13A", "Ambre"],
+  ["#FF7A5C", "Corail"],
+  ["#FF6FAE", "Rose"],
+  ["#C58BFF", "Lilas"],
+  ["#A3B1BD", "Acier"],
 ];
 
 type Props = {
@@ -29,7 +29,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [clientId, setClientId] = useState<string | null>(null);
   const [newClientName, setNewClientName] = useState("");
-  const [color, setColor] = useState<string>(PALETTE[0]);
+  const [color, setColor] = useState<string>(PALETTE[0][0]);
   const [description, setDescription] = useState("");
 
   const canSubmit = name.trim().length > 0 && !createProject.isPending && !createClient.isPending;
@@ -61,7 +61,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex flex-col gap-3 rounded-2xl border border-border-subtle bg-bg-elevated/60 p-5 backdrop-blur-xl"
+      className="flex flex-col gap-3 rounded-[14px] border border-border-subtle bg-bg-deep p-5"
     >
       <div>
         <label className="mb-1 block text-xs font-medium text-text-secondary">Nom du projet</label>
@@ -71,10 +71,11 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
       <div>
         <label className="mb-1 block text-xs font-medium text-text-secondary">Client</label>
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
+              aria-label="Client"
             value={clientId ?? ""}
             onChange={(e) => setClientId(e.target.value || null)}
-            className="min-w-0 flex-1 basis-32 rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-cyan-glow"
+            className="flex-1 basis-32"
           >
             <option value="">Aucun / nouveau</option>
             {clients.data?.map((c) => (
@@ -82,7 +83,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
                 {c.name}
               </option>
             ))}
-          </select>
+          </Select>
           <Input
             placeholder="Ou nouveau client..."
             value={newClientName}
@@ -94,19 +95,17 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-text-secondary">Couleur d'accent</label>
+        <label className="mb-1 block text-xs font-medium text-text-secondary">Couleur</label>
         <div className="flex flex-wrap gap-2">
-          {PALETTE.map((c) => (
+          {PALETTE.map(([c, label]) => (
             <button
               key={c}
               type="button"
               onClick={() => setColor(c)}
-              className="h-8 w-8 rounded-full border-2 transition-transform hover:scale-110"
-              style={{
-                backgroundColor: c,
-                borderColor: color === c ? "#F0F0FF" : "transparent",
-              }}
-              aria-label={`Accent ${c}`}
+              className={`h-9 w-9 rounded-[10px] ring-offset-2 ring-offset-bg-deep transition-shadow ${color === c ? "ring-2 ring-text-primary" : "hover:ring-2 hover:ring-border-default"}`}
+              style={{ backgroundColor: c }}
+              aria-label={label}
+              aria-pressed={color === c}
             />
           ))}
         </div>
@@ -118,7 +117,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={2}
-          className="w-full rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-cyan-glow"
+          className={`w-full ${fieldClass}`}
         />
       </div>
 

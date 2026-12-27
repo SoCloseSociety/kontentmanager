@@ -41,13 +41,13 @@ The latest macOS app is on the
 
 ## Screenshots
 
-**Dashboard** -- every connected drive and its contents at a glance:
+**Home** -- where your rushes are, how safe they are, and the next useful thing to do:
 
-![Dashboard](docs/screenshots/02-dashboard.png)
+![Home](docs/screenshots/01-home.png)
 
-| Drives | H.265 compression |
+| Import: project, destination, second copy | Project: covers and protection |
 |---|---|
-| ![Drives](docs/screenshots/01-supports.png) | ![Compression](docs/screenshots/03-compression.png) |
+| ![Import](docs/screenshots/02-import.png) | ![Project](docs/screenshots/03-project.png) |
 
 ## Features
 
@@ -61,8 +61,15 @@ The latest macOS app is on the
   rename. Group rollback keeps a clip and its sidecars together.
 - **Imports survive you leaving the page**: live progress, cancel at any time, and an explicit reason
   when a run stops (drive unplugged, destination lost, disk full).
+- **Second copy on another disk**: pick a second drive at import time, or complete a project later. It
+  is verified against the hash taken at import, resumable, and never puts the first copy at risk.
+- **Integrity check**: re-read every file and its copies to catch silent disk damage early.
+- **One-click repair**: bring a damaged or missing file back from its verified second copy. The damaged
+  version is kept next to it, never deleted.
+- **ASC MHL v2 manifest + CSV listing** per project, readable by the official
+  [ascmhl](https://github.com/ascmitc/mhl) tool.
 - **Free the card safely**: after an import, originals are deleted only on a two-step confirmation,
-  and only those whose library copy is re-verified.
+  and only those whose library copy (and second copy, if you asked for one) is fully re-read.
 - **Hash-based deduplication** (never by filename) -- already-imported files are flagged.
 - **Readable destination tree**: `Client / Project / YYYY-MM-DD / Device`, internal or external disk
   (exFAT-compatible).
@@ -74,6 +81,9 @@ The latest macOS app is on the
 - **Opt-in H.265 compression** (non-destructive, thermal throttling) with per-device presets,
   progress and cancel. Shooting codecs (ProRes, DNx, BRAW, R3D) are refused.
 - **Manual triage**: physically reassign files from one project to another.
+- **Home that guides you**: the next useful task first (import, retry, protect, check, free space).
+- **Import history**, global search (Cmd K), light and dark themes, end-of-job notifications, and the Mac
+  stays awake while it works.
 - **Optional cloud** via [rclone](https://rclone.org) (Google Drive / Dropbox / MEGA), **off by
   default**: nothing leaves the machine without an explicit action.
 

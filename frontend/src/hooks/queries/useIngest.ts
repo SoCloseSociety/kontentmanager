@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiFetch } from "@/lib/api";
-import type { Destination, ImportRun, ScanSummary } from "@/lib/api-types";
+import type { Destination, ImportRun, PastImport, ScanSummary } from "@/lib/api-types";
 
 export function useDestinations(projectId?: string | null) {
   return useQuery({
@@ -11,6 +11,8 @@ export function useDestinations(projectId?: string | null) {
       return apiFetch<Destination[]>(`/api/ingest/destinations${q}`);
     },
     refetchInterval: 5000,
+    // Picking a project only changes which disk is flagged: an empty list meanwhile would drop the choices made.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -44,14 +46,21 @@ export function useCardSuggestion(volumeUuid: string, enabled: boolean) {
 
 const RUNS_KEY = ["import-runs"];
 
+const isActive = (r: ImportRun) =>
+  r.status === "running" || r.clear_status === "running" || r.backup?.status === "running";
+
 /** Every import run of this session, newest first. Imports live on the backend, so any page can
  *  attach to one: leaving the card page and coming back does not lose the progress. */
 export function useImportRuns() {
   return useQuery({
     queryKey: RUNS_KEY,
     queryFn: () => apiFetch<ImportRun[]>("/api/ingest/runs"),
-    refetchInterval: (q) => (q.state.data?.some((r) => r.status === "running" || r.clear_status === "running") ? 600 : 5000),
+    refetchInterval: (q) => (q.state.data?.some(isActive) ? 600 : 5000),
   });
+}
+
+export function useImportHistory() {
+  return useQuery({ queryKey: ["import-history"], queryFn: () => apiFetch<PastImport[]>("/api/ingest/history") });
 }
 
 export function useStartIngest() {
@@ -61,6 +70,7 @@ export function useStartIngest() {
       volume_uuid: string;
       project_id: string;
       destination_root?: string | null;
+      backup_root?: string | null;
       include_other?: boolean;
       subpaths?: string[];
     }) => apiFetch<ImportRun>("/api/ingest/start", { method: "POST", body: JSON.stringify(payload) }),

@@ -1,140 +1,120 @@
-import { ArrowUpFromLine, Eye, HardDrive, Images, Link2, Unlink } from "lucide-react";
+import { ArrowUpFromLine, HardDrive, Images, Link2, Unlink } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ProjectPicker } from "@/components/projects/ProjectPicker";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHead } from "@/components/ui/PageHead";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useCards, useDeleteMapping, useDetectCard, useEjectCard, useUpsertMapping } from "@/hooks/queries/useCards";
+import { useImportRuns } from "@/hooks/queries/useIngest";
 import { useProjects } from "@/hooks/queries/useProjects";
+import type { Card as Volume, Project } from "@/lib/api-types";
 import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 
 export function Cards() {
-  const { data: cards = [] } = useCards();
+  const { data: cards = [], isSuccess } = useCards();
   const { data: projects = [] } = useProjects(true);
-  const upsertMapping = useUpsertMapping();
-  const deleteMapping = useDeleteMapping();
-  const eject = useEjectCard();
-  const [managingUuid, setManagingUuid] = useState<string | null>(null);
-  const detect = useDetectCard(managingUuid);
-  const projectMap = new Map(projects.map((p) => [p.id, p]));
-
-  const onAssign = (projectId: string) => {
-    if (!managingUuid) return;
-    upsertMapping.mutate(
-      { volume_uuid: managingUuid, project_id: projectId },
-      { onSuccess: () => toast.success("Support lié au projet") },
-    );
-  };
 
   return (
     <div className="flex flex-col gap-6">
-      <header>
-        <h1 className="font-display text-2xl font-semibold">Supports</h1>
-        <p className="text-sm text-text-secondary">
-          Branche une carte, une clé USB ou un SSD. Ouvre-le pour parcourir, visionner et importer.
-        </p>
-      </header>
-
-      {cards.length === 0 ? (
-        <EmptyState
-          icon={HardDrive}
-          title="Aucun support connecté"
-          hint="Branche une carte SD, une clé USB ou un SSD. KontentManager le détecte automatiquement, même déjà insérée."
-        />
+      <PageHead title="Supports">Ouvre un support pour regarder ce qu'il contient, choisir et importer.</PageHead>
+      {isSuccess && cards.length === 0 ? (
+        <EmptyState icon={HardDrive} title="Aucun support connecté" hint="Branche une carte SD, une clé USB ou un SSD : il apparaît ici tout seul." />
       ) : (
-        <div className="grid grid-cols-1 gap-3">
-          {cards.map((c) => {
-            const linked = c.mapped_project_id ? projectMap.get(c.mapped_project_id) : null;
-            const isManaging = c.volume_uuid === managingUuid;
-            return (
-              <Card key={c.volume_uuid}>
-                <div className="flex flex-wrap items-center gap-4">
-                  <HardDrive size={22} className="shrink-0 text-cyan-glow" />
-                  <div className="min-w-0 flex-1 basis-32">
-                    <div className="truncate font-display text-lg font-semibold">{c.volume_name ?? "Volume"}</div>
-                    <div className="font-mono text-xs text-text-muted">
-                      {c.device_model ?? "support"} · {formatBytes(c.size_bytes)}
-                    </div>
-                  </div>
-                  {linked ? (
-                    <Badge tone="violet"><Link2 size={12} /> {linked.name}</Badge>
-                  ) : (
-                    <Badge tone="warning">Non assigné</Badge>
-                  )}
-                  <div className="flex flex-wrap justify-end gap-1">
-                    <Link to={`/cards/${c.volume_uuid}`}>
-                      <Button>
-                        <Images size={14} /> Parcourir &amp; importer
-                      </Button>
-                    </Link>
-                    <Button variant="ghost" onClick={() => setManagingUuid(isManaging ? null : c.volume_uuid)}>
-                      <Eye size={14} /> {isManaging ? "Fermer" : "Gérer"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={eject.isPending}
-                      onClick={() =>
-                        eject.mutate(c.volume_uuid, {
-                          onSuccess: () => toast.success(`${c.volume_name ?? "Support"} éjecté`),
-                        })
-                      }
-                    >
-                      <ArrowUpFromLine size={14} /> Éjecter
-                    </Button>
-                  </div>
-                </div>
-
-                {isManaging && (
-                  <div className="mt-4 grid gap-4 md:grid-cols-2">
-                    {detect.data && (
-                      <Card className="bg-bg-surface/60">
-                        <h3 className="font-display text-sm font-semibold text-violet-glow">
-                          Détection ({detect.data.level === 1 ? "carte liée" : detect.data.level === 2 ? "probabiliste" : "tri manuel"})
-                        </h3>
-                        <div className="mt-2 text-xs text-text-secondary">
-                          Score : <span className="font-mono">{detect.data.score}</span>
-                        </div>
-                        <ul className="mt-2 flex flex-col gap-1 text-sm">
-                          {detect.data.candidates.map((cand) => (
-                            <li key={cand.project_id} className="flex justify-between">
-                              <span>{cand.project_name}</span>
-                              <span className="font-mono text-xs text-text-muted">{cand.score}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </Card>
-                    )}
-                    <div>
-                      <div className="mb-1 text-xs font-medium text-text-secondary">
-                        Lier ce support à un projet (détection automatique aux prochains branchements)
-                      </div>
-                      <ProjectPicker selectedId={c.mapped_project_id} onSelect={onAssign} />
-                      {linked && (
-                        <Button
-                          variant="ghost"
-                          className="mt-2"
-                          disabled={deleteMapping.isPending}
-                          onClick={() =>
-                            deleteMapping.mutate(c.volume_uuid, {
-                              onSuccess: () => toast.info("Lien support -> projet retiré"),
-                            })
-                          }
-                        >
-                          <Unlink size={14} /> Retirer le lien
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </Card>
-            );
-          })}
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] items-start gap-4">
+          {cards.map((c) => (
+            <VolumeCard key={c.volume_uuid} volume={c} linked={projects.find((p) => p.id === c.mapped_project_id)} />
+          ))}
         </div>
       )}
     </div>
+  );
+}
+
+function VolumeCard({ volume: c, linked }: { volume: Volume; linked?: Project }) {
+  const [linking, setLinking] = useState(false);
+  const { data: runs = [] } = useImportRuns();
+  const link = useUpsertMapping();
+  const unlink = useDeleteMapping();
+  const eject = useEjectCard();
+  const detect = useDetectCard(linking ? c.volume_uuid : null);
+  const run = runs.find((r) => r.volume_uuid === c.volume_uuid && r.status === "running");
+  const name = c.volume_name ?? "Support";
+  const guess = detect.data?.candidates.find((x) => x.project_id !== c.mapped_project_id);
+
+  const assign = (projectId: string) =>
+    link.mutate(
+      { volume_uuid: c.volume_uuid, project_id: projectId },
+      {
+        onSuccess: () => {
+          setLinking(false);
+          toast.success(`${name} est lié au projet`);
+        },
+      },
+    );
+
+  return (
+    <Card className="flex flex-col gap-4 p-5">
+      <div className="flex min-w-0 items-center gap-4">
+        <span className="vitrine flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] border border-accent/40 text-accent">
+          <HardDrive size={24} />
+        </span>
+        <div className="min-w-0">
+          <h2 className="truncate text-lg font-semibold">{name}</h2>
+          <p className="truncate text-sm text-text-secondary">
+            {formatBytes(c.size_bytes)}
+            {c.device_model && ` · ${c.device_model}`}
+          </p>
+        </div>
+      </div>
+
+      <Badge tone={linked ? "accent" : "default"} className="w-fit">
+        <Link2 size={13} /> <span className="min-w-0 truncate">{linked ? linked.name : "Aucun projet lié"}</span>
+      </Badge>
+      {run && <ProgressBar label={`Import de ${name}`} value={run.progress.bytes_done} total={run.progress.bytes_total} />}
+
+      <div className="flex flex-wrap gap-2">
+        <Link to={`/cards/${c.volume_uuid}`} className={buttonClass("primary")}>
+          <Images size={15} /> {run ? "Suivre l'import" : "Parcourir et importer"}
+        </Link>
+        <Button variant="secondary" aria-expanded={linking} onClick={() => setLinking((v) => !v)}>
+          {linking ? "Fermer" : linked ? "Changer de projet" : "Lier à un projet"}
+        </Button>
+        <Button
+          variant="ghost"
+          disabled={eject.isPending || !!run}
+          onClick={() => eject.mutate(c.volume_uuid, { onSuccess: () => toast.success(`${name} éjecté`) })}
+        >
+          <ArrowUpFromLine size={15} /> Éjecter
+        </Button>
+      </div>
+
+      {linking && (
+        <div className="flex flex-col gap-3">
+          <p className="text-sm text-text-secondary">Le projet lié sera proposé tout seul au prochain branchement.</p>
+          {guess && (
+            <Button variant="secondary" className="w-fit max-w-full" disabled={link.isPending} onClick={() => assign(guess.project_id)}>
+              <Link2 size={15} /> <span className="truncate">Suggéré : {guess.project_name}</span>
+            </Button>
+          )}
+          <ProjectPicker selectedId={c.mapped_project_id} onSelect={assign} />
+          {linked && (
+            <Button
+              variant="ghost"
+              className="w-fit"
+              disabled={unlink.isPending}
+              onClick={() => unlink.mutate(c.volume_uuid, { onSuccess: () => toast.info("Lien retiré") })}
+            >
+              <Unlink size={15} /> Retirer le lien
+            </Button>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }

@@ -99,7 +99,7 @@ def main() -> None:
         width=1280,
         height=800,
         min_size=(960, 640),
-        background_color="#050510",
+        background_color="#06080a",
     )
     webview.start()
 

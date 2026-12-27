@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useMemo } from "react";
 
 import { apiFetch } from "@/lib/api";
-import type { FileRow, LibraryStats } from "@/lib/api-types";
+import type { FileRow, LibraryStats, ProjectStats } from "@/lib/api-types";
 
 const PAGE = 200;
 
@@ -33,6 +33,13 @@ export function useLibraryStats(projectId = "") {
     queryKey: ["library-stats", { projectId }],
     queryFn: () =>
       apiFetch<LibraryStats>(`/api/library/stats${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  });
+}
+
+export function useProjectStats() {
+  return useQuery({
+    queryKey: ["library-stats", "projects"],
+    queryFn: () => apiFetch<ProjectStats[]>("/api/library/projects"),
   });
 }
 

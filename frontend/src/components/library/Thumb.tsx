@@ -25,7 +25,7 @@ export function Thumb({
         alt={name}
         loading="lazy"
         onError={() => setFailedSrc(src)}
-        className={`w-full rounded-lg object-cover ${className}`}
+        className={`w-full rounded-[10px] object-cover ${className}`}
       />
     );
   }
@@ -34,7 +34,7 @@ export function Thumb({
     <div
       role="img"
       aria-label={name}
-      className={`flex w-full items-center justify-center rounded-lg bg-bg-void/40 text-text-muted ${className}`}
+      className={`flex w-full items-center justify-center rounded-[10px] bg-bg-hover text-text-muted ${className}`}
     >
       <Icon size={22} />
     </div>

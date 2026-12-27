@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Input";
 import { useEnqueueCompression } from "@/hooks/queries/useCompression";
 import type { FileRow } from "@/lib/api-types";
 import { formatBytes, formatDuration, kindLabel } from "@/lib/format";
@@ -39,30 +40,32 @@ export function MediaPreview({ file, onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-bg-void/80 p-6 backdrop-blur-sm"
+      role="dialog"
+      aria-label={file.original_name}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-6"
       onClick={onClose}
     >
       <div
-        className="flex max-h-full w-full max-w-5xl flex-col gap-4 overflow-hidden rounded-2xl border border-border-subtle bg-bg-elevated p-5"
+        className="flex max-h-full w-full max-w-5xl flex-col gap-4 overflow-y-auto rounded-[14px] border border-border-default bg-bg-deep p-5 shadow-[var(--shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <div className="truncate font-display text-lg font-semibold">{file.original_name}</div>
+            <div className="truncate text-lg font-semibold">{file.original_name}</div>
             {showPath ? (
               <div className="font-mono text-xs text-text-muted [overflow-wrap:anywhere]">{file.dest_path}</div>
             ) : (
-              <button onClick={() => setShowPath(true)} className="text-xs text-text-muted hover:text-cyan-glow">
+              <button onClick={() => setShowPath(true)} className="text-xs text-text-muted hover:text-accent">
                 Voir l'emplacement
               </button>
             )}
           </div>
-          <button onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-text-muted hover:bg-bg-surface">
+          <button onClick={onClose} aria-label="Fermer" className="rounded-[10px] p-1 text-text-muted hover:bg-bg-surface">
             <X size={18} />
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl bg-bg-void">
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[10px] vitrine">
           {failed ? (
             <div className="p-12 text-center text-sm text-text-muted">
               Lecture impossible : fichier absent du disque, disque débranché ou format non pris en charge.
@@ -71,7 +74,7 @@ export function MediaPreview({ file, onClose }: Props) {
             <video src={src} controls autoPlay onError={() => setFailed(true)} className="max-h-[60vh] w-full" />
           ) : isAudio ? (
             <div className="flex w-full flex-col items-center gap-4 p-8">
-              <img src={`/api/thumbnails/${file.id}`} alt="" className="h-32 w-full rounded-lg object-cover opacity-80" />
+              <img src={`/api/thumbnails/${file.id}`} alt="" className="h-32 w-full rounded-[10px] object-cover opacity-80" />
               <audio src={src} controls onError={() => setFailed(true)} className="w-full" />
             </div>
           ) : isImage ? (
@@ -88,7 +91,7 @@ export function MediaPreview({ file, onClose }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
-          <Badge tone="cyan">{kindLabel(cat)}</Badge>
+          <Badge tone="accent">{kindLabel(cat)}</Badge>
           <span>{formatBytes(file.size_bytes)}</span>
           {file.camera_model && (
             <span className="flex items-center gap-1">
@@ -112,7 +115,7 @@ export function MediaPreview({ file, onClose }: Props) {
               href={`https://www.openstreetmap.org/?mlat=${file.gps_lat}&mlon=${file.gps_lng}#map=14/${file.gps_lat}/${file.gps_lng}`}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1 text-cyan-glow hover:underline"
+              className="flex items-center gap-1 text-accent hover:underline"
             >
               <MapPin size={13} /> {file.gps_lat.toFixed(4)}, {file.gps_lng.toFixed(4)}
             </a>
@@ -122,10 +125,10 @@ export function MediaPreview({ file, onClose }: Props) {
         {isVideo && !file.is_compressed && (
           <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
             <span className="text-xs text-text-secondary">Compression H.265 :</span>
-            <select
+            <Select
+              aria-label="Réglage de compression"
               value={preset}
               onChange={(e) => setPreset(e.target.value)}
-              className="rounded-lg border border-border-default bg-bg-surface px-2 py-1 text-xs"
             >
               {PRESETS.map((p) => (
                 <option key={p.key} value={p.key}>
@@ -133,7 +136,7 @@ export function MediaPreview({ file, onClose }: Props) {
                   {file.recommended_preset === p.key ? " - recommandé" : ""}
                 </option>
               ))}
-            </select>
+            </Select>
             <Button
               variant="secondary"
               disabled={enqueue.isPending || queued}
@@ -142,7 +145,7 @@ export function MediaPreview({ file, onClose }: Props) {
               {enqueue.isPending ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
               {queued ? "En file" : "Compresser"}
             </Button>
-            <span className="text-[11px] text-text-muted">Non destructif, l'original est conservé.</span>
+            <span className="text-xs text-text-muted">Non destructif, l'original est conservé.</span>
           </div>
         )}
       </div>

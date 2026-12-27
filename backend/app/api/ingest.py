@@ -7,10 +7,13 @@ from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from app.api.schemas import err, ok
 from app.core import config as config_mod
-from app.services import destinations, import_runs
+from app.db.models import CardMapping, ScanSession
+from app.db.session import get_session
+from app.services import destinations, import_runs, second_copy
 from app.services.detection import DetectionService, build_signal_from_exif
 from app.services.disk_watcher import disk_watcher
 from app.services.exif_reader import read_many
@@ -31,6 +34,8 @@ class IngestRequest(BaseModel):
     volume_uuid: str
     project_id: str
     destination_root: str | None = None
+    # Another disk that receives a second verified copy of the project once the import is done.
+    backup_root: str | None = None
     include_other: bool = False
     # When set, only files under these volume-relative paths (folders or exact files) are imported.
     subpaths: list[str] | None = None
@@ -85,6 +90,15 @@ async def scan(req: ScanRequest) -> dict[str, Any]:
     )
 
 
+def backup_root_error(backup: Path, *firsts: Path) -> dict[str, Any] | None:
+    """Error envelope when `backup` cannot hold a second copy of files living under `firsts`."""
+    if not is_within(backup, [Path(config_mod.load().library_root), *_mounted_roots()]):
+        return err("INVALID_DESTINATION", "deuxième copie hors de la bibliothèque et des volumes montés")
+    if all(second_copy.same_disk(backup, first) for first in firsts):
+        return err("SAME_DISK", "la deuxième copie doit aller sur un autre disque que la première")
+    return None
+
+
 async def _prepare(req: IngestRequest) -> tuple[ScanResult, Path | None] | dict[str, Any]:
     """Validate a request and scan the card. Returns the error envelope when it cannot run."""
     card = disk_watcher.find(req.volume_uuid)
@@ -119,8 +133,43 @@ async def start(req: IngestRequest) -> dict[str, Any]:
         return prepared
     if await ProjectManager().get(req.project_id) is None:
         return err("PROJECT_NOT_FOUND", "projet introuvable")
-    run_ = import_runs.start(prepared[0], req.project_id, prepared[1])
+    backup = Path(req.backup_root) if req.backup_root else None
+    if backup is not None:
+        card = disk_watcher.find(req.volume_uuid)
+        if card is not None and is_within(backup, [Path(card["mount_point"])]):
+            return err("INVALID_DESTINATION", "la deuxième copie est sur le support à importer")
+        problem = backup_root_error(backup, prepared[1] or Path(config_mod.load().library_root))
+        if problem is not None:
+            return problem
+    run_ = import_runs.start(prepared[0], req.project_id, prepared[1], backup)
     return ok(run_.to_dict())
+
+
+@router.get("/history")
+async def history(limit: int = 50) -> dict[str, Any]:
+    """Past imports, newest first, across launches."""
+    async with get_session() as s:
+        rows = (
+            await s.execute(select(ScanSession).order_by(ScanSession.started_at.desc()).limit(min(max(limit, 1), 200)))
+        ).scalars().all()
+        names = dict(
+            (await s.execute(select(CardMapping.volume_uuid, CardMapping.volume_name))).tuples().all()
+        )
+    connected = {c["volume_uuid"]: c.get("volume_name") for c in disk_watcher.snapshot()}
+    return ok(
+        [
+            {
+                "id": r.id,
+                "volume_name": connected.get(r.volume_uuid) or names.get(r.volume_uuid),
+                "started_at": r.started_at.isoformat(),
+                "ended_at": r.ended_at.isoformat() if r.ended_at else None,
+                "total_files": r.total_files,
+                "total_bytes": r.total_bytes,
+                "status": r.status,
+            }
+            for r in rows
+        ]
+    )
 
 
 @router.get("/runs")
@@ -137,6 +186,9 @@ async def clear_run_source(run_id: str) -> dict[str, Any]:
 @router.post("/run")
 async def run(req: IngestRequest) -> dict[str, Any]:
     """Blocking variant for scripts. The UI uses /start, see import_runs."""
+    if req.backup_root:
+        # Ignoring it would let the caller believe a second copy exists.
+        return err("UNSUPPORTED", "la deuxième copie passe par /api/ingest/start")
     prepared = await _prepare(req)
     if isinstance(prepared, dict):
         return prepared

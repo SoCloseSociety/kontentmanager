@@ -1,9 +1,12 @@
-import { Pause, Play, X, Zap } from "lucide-react";
+import { Images, Pause, Play, X, Zap } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHead } from "@/components/ui/PageHead";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import {
   useCancelCompression,
   useCompressionJobs,
@@ -11,21 +14,15 @@ import {
   useSetCompressionPaused,
 } from "@/hooks/queries/useCompression";
 import type { CompressionJob } from "@/lib/api-types";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, plural } from "@/lib/format";
 
-const STATUS: Record<CompressionJob["status"], { label: string; tone: "default" | "cyan" | "success" | "danger" }> = {
+const STATUS: Record<CompressionJob["status"], { label: string; tone: "default" | "accent" | "success" | "danger" }> = {
   queued: { label: "En attente", tone: "default" },
-  running: { label: "En cours", tone: "cyan" },
+  running: { label: "En cours", tone: "accent" },
   completed: { label: "Terminé", tone: "success" },
   failed: { label: "Échec", tone: "danger" },
   cancelled: { label: "Annulé", tone: "default" },
 };
-
-function saving(j: CompressionJob): string | null {
-  if (!j.size_before || j.size_after == null) return null;
-  const pct = Math.round((1 - j.size_after / j.size_before) * 100);
-  return `${formatBytes(j.size_before)} -> ${formatBytes(j.size_after)} (-${pct} %)`;
-}
 
 export function Compression() {
   const { data: jobs = [], isPending } = useCompressionJobs();
@@ -34,73 +31,99 @@ export function Compression() {
   const cancel = useCancelCompression();
   const paused = state?.paused ?? false;
 
+  const done = jobs.filter((j) => j.status === "completed" && j.size_before && j.size_after != null);
+  const before = done.reduce((n, j) => n + (j.size_before ?? 0), 0);
+  const after = done.reduce((n, j) => n + (j.size_after ?? 0), 0);
+
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Compression</h1>
-          <p className="text-sm text-text-secondary">
-            Réencode tes vidéos H.264 en H.265 pour gagner de la place. L'original n'est jamais modifié ni supprimé ;
-            les formats de tournage (ProRes, DNx, BRAW, R3D, 360) sont protégés.
-          </p>
-        </div>
-        <Button variant="secondary" disabled={!state || setPaused.isPending} onClick={() => setPaused.mutate(!paused)}>
-          {paused ? <Play size={14} /> : <Pause size={14} />}
-          {paused ? "Reprendre la file" : "Suspendre la file"}
-        </Button>
-      </header>
+      <PageHead
+        title="Compression"
+        action={
+          jobs.length > 0 && (
+            <Button variant="secondary" disabled={!state || setPaused.isPending} onClick={() => setPaused.mutate(!paused)}>
+              {paused ? <Play size={15} /> : <Pause size={15} />}
+              {paused ? "Reprendre" : "Mettre en pause"}
+            </Button>
+          )
+        }
+      >
+        Une version H.265 plus légère, à côté de l'original qui n'est jamais touché. Les formats de tournage sont protégés.
+      </PageHead>
 
-      {paused && (
-        <Card className="border-warning/30 bg-warning/5 py-3 text-sm text-warning">
-          File suspendue : la compression en cours se termine, les suivantes attendent.
-        </Card>
+      {paused && <Card className="border-warning/40 text-sm text-warning">En pause : la vidéo en cours se termine, les suivantes attendent.</Card>}
+
+      {done.length > 0 && (
+        <section className="vitrine flex flex-col gap-4 rounded-[14px] border border-border-subtle p-5">
+          <div>
+            <div className="text-3xl font-semibold tracking-tight">-{Math.round((1 - after / before) * 100)} %</div>
+            <div className="text-sm text-text-secondary">
+              en moyenne sur {plural(done.length, "vidéo")}
+            </div>
+          </div>
+          <Compare before={before} after={after} />
+        </section>
       )}
 
-      <div className="flex flex-col gap-2">
-        {!isPending && jobs.length === 0 && (
-          <EmptyState
-            icon={Zap}
-            title="Aucune compression"
-            hint="Ouvre une vidéo dans la Librairie ou un projet, choisis un réglage, puis Compresser."
-          />
-        )}
+      {!isPending && jobs.length === 0 && (
+        <EmptyState
+          icon={Zap}
+          title="Aucune compression"
+          hint="Ouvre une vidéo dans la Librairie, choisis un réglage, puis Compresser."
+          action={<Link to="/library" className={buttonClass("primary")}><Images size={15} /> Choisir une vidéo</Link>}
+        />
+      )}
+
+      <div className="flex flex-col gap-3">
         {jobs.map((j) => (
-          <Card key={j.id} className="flex flex-col gap-2 py-3">
+          <Card key={j.id} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1 basis-40 truncate font-display text-sm">
+              <div className="min-w-0 flex-1 basis-40 truncate text-sm font-semibold" title={j.source_name ?? undefined}>
                 {j.source_name ?? "Fichier retiré"}
               </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="font-mono text-xs text-text-muted">{saving(j) ?? formatBytes(j.size_before)}</span>
+              <div className="flex items-center gap-2">
                 <Badge tone={STATUS[j.status].tone}>
                   {STATUS[j.status].label}
                   {j.status === "running" && j.percent != null && ` ${Math.round(j.percent)} %`}
                 </Badge>
                 {(j.status === "queued" || j.status === "running") && (
-                  <button
+                  <Button
+                    variant="ghost"
+                    className="px-2"
                     onClick={() => cancel.mutate(j.id)}
                     disabled={cancel.isPending}
                     aria-label={`Annuler la compression de ${j.source_name ?? j.id}`}
                     title="Annuler"
-                    className="text-text-muted hover:text-danger"
                   >
                     <X size={15} />
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
-            {j.status === "running" && (
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-border-subtle">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-violet-glow to-cyan-glow transition-[width] duration-500"
-                  style={{ width: `${Math.max(2, j.percent ?? 0)}%` }}
-                />
-              </div>
-            )}
-            {j.error_message && <p className="text-xs text-danger [overflow-wrap:anywhere]">{j.error_message}</p>}
+            {j.status === "running" && <ProgressBar label="Compression" value={j.percent ?? 0} total={100} />}
+            {j.status === "completed" && j.size_before && j.size_after != null && <Compare before={j.size_before} after={j.size_after} />}
+            {j.error_message && <p className="text-sm text-danger [overflow-wrap:anywhere]">{j.error_message}</p>}
           </Card>
         ))}
       </div>
     </div>
+  );
+}
+
+/** Two bars on one scale: the saving is seen before it is read. */
+function Compare({ before, after }: { before: number; after: number }) {
+  const top = Math.max(before, after, 1);
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
+      {([["Original", before, "bg-text-muted"], ["H.265", after, "bg-accent"]] as const).map(([label, size, tone]) => (
+        <div key={label} className="contents">
+          <dt className="text-text-secondary">{label}</dt>
+          <dd className="h-2 overflow-hidden rounded-full bg-bg-hover">
+            <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.max(1, (size / top) * 100)}%` }} />
+          </dd>
+          <dd className="font-mono">{formatBytes(size)}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

@@ -68,17 +68,17 @@ async def test_cancellation_rolls_back_the_whole_group(tmp_path: Path, monkeypat
 async def test_verification_mismatch_is_retried_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     src = tmp_path / "s.bin"
     src.write_bytes(b"data" * 100)
-    real, calls = copier_mod._verify_on_disk, []
+    real, calls = copier_mod.hash_on_disk, []
 
     def flaky(path: Path) -> str:
         calls.append(path)
         return "bad" if len(calls) == 1 else real(path)
 
-    monkeypatch.setattr(copier_mod, "_verify_on_disk", flaky)
+    monkeypatch.setattr(copier_mod, "hash_on_disk", flaky)
     [report] = await Copier().copy_group([CopyRequest(src, tmp_path / "out" / "s.bin")])
     assert len(calls) == 2 and report.dest.read_bytes() == src.read_bytes()
 
-    monkeypatch.setattr(copier_mod, "_verify_on_disk", lambda _: "bad")
+    monkeypatch.setattr(copier_mod, "hash_on_disk", lambda _: "bad")
     with pytest.raises(CopyVerificationError):
         await Copier().copy_group([CopyRequest(src, tmp_path / "out" / "t.bin")])
     assert not (tmp_path / "out" / "t.bin").exists()
