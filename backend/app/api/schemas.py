@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -55,13 +55,16 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
-    name: str | None = None
+    """Partial update: a field left out is untouched, a field sent as null is cleared."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
     client_id: str | None = None
     color_hex: str | None = None
     description: str | None = None
     start_date: date | None = None
     compression_policy_id: str | None = None
-    status: str | None = None
+    # "deleted" is reached only through DELETE, which also stamps deleted_at.
+    status: Literal["active", "archived"] | None = None
 
 
 class CardOut(BaseModel):
@@ -77,6 +80,8 @@ class CardOut(BaseModel):
 class MappingCreate(BaseModel):
     volume_uuid: str
     project_id: str
+    volume_name: str | None = None
+    device_model: str | None = None
     notes: str | None = None
 
 
@@ -106,6 +111,7 @@ class FileOut(BaseModel):
     gps_lng: float | None = None
     is_compressed: int = 0
     protected: int = 0
+    codec: str | None = None
     recommended_preset: str | None = None
     ingested_at: datetime
 

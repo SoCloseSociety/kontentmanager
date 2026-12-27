@@ -1,5 +1,5 @@
 import { Command } from "cmdk";
-import { Boxes, Database, FolderOpen, Layers, LayoutDashboard, Plus, Settings, Zap } from "lucide-react";
+import { ArrowLeftRight, Boxes, Database, FolderOpen, Layers, LayoutDashboard, Plus, ScrollText, Settings, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -38,6 +38,7 @@ export function CommandPalette() {
       >
         <Command label="Command palette" className="flex flex-col">
           <Command.Input
+            autoFocus
             placeholder="Que veux-tu faire ?"
             className="w-full border-b border-border-subtle bg-transparent px-4 py-3 text-sm text-text-primary outline-none placeholder:text-text-muted"
           />
@@ -49,10 +50,12 @@ export function CommandPalette() {
               <Item onSelect={() => go("/")} icon={LayoutDashboard} label="Dashboard" />
               <Item onSelect={() => go("/projects")} icon={FolderOpen} label="Projets" />
               <Item onSelect={() => go("/clients")} icon={Boxes} label="Clients" />
-              <Item onSelect={() => go("/cards")} icon={Layers} label="Cartes" />
+              <Item onSelect={() => go("/cards")} icon={Layers} label="Supports" />
+              <Item onSelect={() => go("/triage")} icon={ArrowLeftRight} label="Tri manuel" />
               <Item onSelect={() => go("/library")} icon={Database} label="Librairie" />
               <Item onSelect={() => go("/compression")} icon={Zap} label="Compression" />
-              <Item onSelect={() => go("/settings")} icon={Settings} label="Settings" />
+              <Item onSelect={() => go("/settings")} icon={Settings} label="Réglages" />
+              <Item onSelect={() => go("/logs")} icon={ScrollText} label="Logs" />
             </Command.Group>
             <Command.Group heading="Actions" className="mt-2 text-xs text-text-muted">
               <Item

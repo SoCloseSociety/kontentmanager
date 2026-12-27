@@ -6,10 +6,12 @@ import json
 import os
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core import paths
 from app.core.logger import logger
+
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 
 class AppConfig(BaseModel):
@@ -24,6 +26,13 @@ class AppConfig(BaseModel):
     # ever uploaded unless the user enables this and explicitly triggers an upload.
     cloud_enabled: bool = Field(default=False)
 
+    @field_validator("log_level")
+    @classmethod
+    def _known_level(cls, value: str) -> str:
+        # Fall back instead of rejecting: loguru raises on an unknown level at boot, and rejecting
+        # would reset the user's whole config (library_root included) over a cosmetic field.
+        return value.upper() if value.upper() in LOG_LEVELS else "INFO"
+
 
 def load() -> AppConfig:
     p: Path = paths.config_path()
@@ -36,8 +45,12 @@ def load() -> AppConfig:
         return AppConfig.model_validate(raw)
     except (json.JSONDecodeError, ValueError, OSError) as exc:
         # A truncated/corrupt config (e.g. crash mid-save) must not block startup. Fall back to
-        # defaults and rewrite a clean file.
+        # defaults and rewrite a clean file, keeping the broken one so library_root can be recovered.
         logger.warning("Config unreadable ({}); resetting to defaults", exc)
+        try:
+            os.replace(p, p.with_suffix(".json.corrupt"))
+        except OSError:
+            pass
         cfg = AppConfig()
         save(cfg)
         return cfg

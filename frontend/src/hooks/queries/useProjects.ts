@@ -10,13 +10,25 @@ export type ProjectCreatePayload = {
   description?: string | null;
 };
 
-export function useProjects(includeArchived = false) {
+export function useProjects(includeArchived = false, includeDeleted = false) {
   return useQuery({
-    queryKey: ["projects", { includeArchived }],
+    queryKey: ["projects", { includeArchived, includeDeleted }],
     queryFn: () =>
       apiFetch<Project[]>(
-        `/api/projects${includeArchived ? "?include_archived=true" : ""}`,
+        `/api/projects?include_archived=${includeArchived}&include_deleted=${includeDeleted}`,
       ),
+  });
+}
+
+export function useUpdateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...patch }: { id: string } & Partial<Pick<Project, "name" | "status" | "client_id" | "description">>) =>
+      apiFetch<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+    onSuccess: (p) => {
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["project", p.id] });
+    },
   });
 }
 
@@ -47,7 +59,11 @@ export function useSoftDeleteProject() {
   return useMutation({
     mutationFn: (id: string) =>
       apiFetch<{ deleted: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => {
+      // Trashing or restoring a project also changes which cards look linked to it.
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["cards"] });
+    },
   });
 }
 
@@ -56,6 +72,10 @@ export function useRestoreProject() {
   return useMutation({
     mutationFn: (id: string) =>
       apiFetch<{ restored: boolean }>(`/api/projects/${id}/restore`, { method: "POST" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => {
+      // Trashing or restoring a project also changes which cards look linked to it.
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["cards"] });
+    },
   });
 }

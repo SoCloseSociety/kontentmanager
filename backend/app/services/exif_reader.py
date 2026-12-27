@@ -1,9 +1,4 @@
-"""exiftool wrapper. Batch mode via -stay_open to amortize startup cost.
-
-exiftool binary resolution order:
-  1. bundled at backend/bundled_bins/exiftool/exiftool
-  2. /usr/local/bin/exiftool (Homebrew)
-  3. exiftool on PATH
+"""exiftool wrapper. Files are read in batches to amortize startup cost.
 
 Returns a dict per input path. Missing keys mean the tag was absent.
 """
@@ -12,16 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app.core import binaries
 from app.core.logger import logger
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-BUNDLED_EXIFTOOL = REPO_ROOT / "backend" / "bundled_bins" / "exiftool" / "exiftool"
+from app.services import formats
 
 RELEVANT_TAGS = (
     "Make",
@@ -34,11 +27,13 @@ RELEVANT_TAGS = (
     "ImageWidth",
     "ImageHeight",
     "VideoFrameRate",
+    "CompressorID",
     "VideoCodec",
     "AudioCodec",
     "AvgBitrate",
     "MIMEType",
     "OffsetTime",
+    "OffsetTimeOriginal",
 )
 
 
@@ -59,15 +54,6 @@ class ExifData:
     raw: dict[str, object] | None = None
 
 
-def _binary() -> str | None:
-    if BUNDLED_EXIFTOOL.exists():
-        return str(BUNDLED_EXIFTOOL)
-    for candidate in ("/usr/local/bin/exiftool", "/opt/homebrew/bin/exiftool"):
-        if os.path.exists(candidate):
-            return candidate
-    return "exiftool"
-
-
 # Cap files per exiftool call so the argv never approaches ARG_MAX (~1 MB on macOS); a few hundred
 # long unicode paths would otherwise overflow it and crash the whole ingestion.
 _BATCH = 200
@@ -76,7 +62,7 @@ _BATCH = 200
 async def read_many(paths: list[Path]) -> dict[str, ExifData]:
     if not paths:
         return {}
-    binary = _binary()
+    binary = binaries.find("exiftool")
     if binary is None:
         logger.warning("exiftool not available, skipping metadata enrichment")
         return {str(p): ExifData() for p in paths}
@@ -135,10 +121,13 @@ def _from_entry(entry: dict[str, Any]) -> ExifData:
         duration_sec=_f(entry.get("Duration")),
         width=_i(entry.get("ImageWidth")),
         height=_i(entry.get("ImageHeight")),
-        codec=_s(entry.get("VideoCodec") or entry.get("AudioCodec")),
+        # MP4/MOV expose the codec only as a CompressorID fourcc; VideoCodec is empty for them.
+        codec=formats.codec_name(
+            _s(entry.get("CompressorID") or entry.get("VideoCodec") or entry.get("AudioCodec"))
+        ),
         mime_type=_s(entry.get("MIMEType")),
         bitrate=_i(entry.get("AvgBitrate")),
-        tz_offset=_parse_tz(entry.get("OffsetTime")),
+        tz_offset=_parse_tz(entry.get("OffsetTimeOriginal") or entry.get("OffsetTime")),
         raw=entry,
     )
 

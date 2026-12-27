@@ -16,6 +16,7 @@ from pathlib import Path
 from app.core.logger import logger
 from app.services import formats
 from app.services.events import bus
+from app.utils.clock import utcnow
 
 
 @dataclass(slots=True)
@@ -36,7 +37,7 @@ class ScanResult:
     root: Path
     files: list[ScannedFile] = field(default_factory=list)
     total_bytes: int = 0
-    started_at: datetime = field(default_factory=datetime.utcnow)
+    started_at: datetime = field(default_factory=utcnow)
     ended_at: datetime | None = None
 
     def category_counts(self) -> dict[str, int]:
@@ -51,7 +52,7 @@ class Scanner:
     async def scan(self, root: Path, volume_uuid: str, include_other: bool = False) -> ScanResult:
         await bus.publish("scan.started", {"volume_uuid": volume_uuid, "root": str(root)})
         result = await asyncio.to_thread(self._scan_sync, root, volume_uuid, include_other)
-        result.ended_at = datetime.utcnow()
+        result.ended_at = utcnow()
         await bus.publish(
             "scan.finished",
             {

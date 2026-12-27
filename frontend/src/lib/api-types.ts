@@ -129,13 +129,28 @@ export type IngestResult = {
   skipped_dupes: number;
   failed: number;
   cancelled: boolean;
+  stopped_reason: "card_ejected" | "destination_lost" | "disk_full" | null;
   destination_root: string;
-  verified_sources: Array<{ source: string; content_hash: string }>;
+  verified_count: number;
+};
+
+export type ImportRun = {
+  id: string;
+  volume_uuid: string;
+  project_id: string;
+  status: "running" | "done" | "failed";
+  progress: { done: number; total: number; bytes_done: number; bytes_total: number; filename: string };
+  result: IngestResult | null;
+  error: { code: string; message: string } | null;
+  clear_status: "running" | "done" | null;
+  clear_result: { deleted: number; skipped: number; failed: number } | null;
 };
 
 export type CompressionJob = {
   id: string;
   source_file_id: string;
+  source_name: string | null;
+  percent: number | null;
   job_type: string | null;
   preset: string | null;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";

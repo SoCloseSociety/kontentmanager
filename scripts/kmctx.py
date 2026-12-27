@@ -3,7 +3,6 @@
 
 Commands:
   stats           Print a short summary of the repo state (LOC, last decisions, todos).
-  regen-patterns  Rewrite .claude/patterns/ stubs from the codebase (non-destructive to custom edits).
   briefing        Emit a markdown digest to paste at the start of a Claude Code session.
 
 All operations are local and read-only by default. Nothing goes to the network.
@@ -72,11 +71,6 @@ def cmd_stats() -> int:
     return 0
 
 
-def cmd_regen_patterns() -> int:
-    print("regen-patterns is a placeholder. Implement in Phase 15 once services stabilize.")
-    return 0
-
-
 def cmd_briefing() -> int:
     print("# KontentManager session briefing")
     print()
@@ -100,14 +94,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="kmctx: Claude Code context helper")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("stats")
-    sub.add_parser("regen-patterns")
     sub.add_parser("briefing")
     args = parser.parse_args()
 
     if args.cmd == "stats":
         return cmd_stats()
-    if args.cmd == "regen-patterns":
-        return cmd_regen_patterns()
     if args.cmd == "briefing":
         return cmd_briefing()
     return 1

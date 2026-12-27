@@ -18,6 +18,7 @@ htmlcov/
 node_modules/
 frontend/dist/
 frontend/.vite/
+*.tsbuildinfo
 
 # App data / user stuff that should never be versioned
 *.sqlite
@@ -55,3 +56,7 @@ CLAUDE.md
 
 # Alembic runtime-only
 backend/app/db/migrations/versions/__pycache__/
+
+# Neo connector artifacts -- managed by NeoBot self-heal, never commit (API map)
+NEO_CONNECTOR.md
+.claude/skills/neo-connector/

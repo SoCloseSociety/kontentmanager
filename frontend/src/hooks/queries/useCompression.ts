@@ -23,6 +23,31 @@ export function useEnqueueCompression() {
   });
 }
 
+export function useCompressionPaused() {
+  return useQuery({
+    queryKey: ["compression-status"],
+    queryFn: () => apiFetch<{ paused: boolean }>("/api/compression/status"),
+  });
+}
+
+export function useSetCompressionPaused() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (paused: boolean) =>
+      apiFetch<{ paused: boolean }>(`/api/compression/${paused ? "pause" : "resume"}`, { method: "POST" }),
+    onSuccess: (s) => qc.setQueryData(["compression-status"], s),
+  });
+}
+
+export function useCancelCompression() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ cancelled: boolean }>(`/api/compression/jobs/${id}/cancel`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["compression-jobs"] }),
+  });
+}
+
 export function pendingJobCount(jobs: CompressionJob[]): number {
   return jobs.filter((j) => j.status === "queued" || j.status === "running").length;
 }

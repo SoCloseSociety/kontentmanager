@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
+from app.core.errors import CopyVerificationError
+from app.services import copier as copier_mod
 from app.services.copier import Copier, CopyRequest, cleanup_orphan_tmps
 
 
@@ -41,3 +44,41 @@ async def test_orphan_cleanup_sweeps_multiple_roots(tmp_path: Path) -> None:
     removed = await cleanup_orphan_tmps(library, external, library)
     assert removed == 2
     assert not list(tmp_path.rglob("*.kmtmp"))
+
+
+async def test_cancellation_rolls_back_the_whole_group(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = tmp_path / "a.mp4", tmp_path / "a.xml"
+    a.write_bytes(b"a" * 100)
+    b.write_bytes(b"b" * 100)
+    out = tmp_path / "out"
+    copier = Copier()
+    real = copier._copy_single
+
+    async def second_is_cancelled(req: CopyRequest):  # type: ignore[no-untyped-def]
+        if req.source == b:
+            raise asyncio.CancelledError
+        return await real(req)
+
+    monkeypatch.setattr(copier, "_copy_single", second_is_cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await copier.copy_group([CopyRequest(a, out / "a.mp4"), CopyRequest(b, out / "a.xml")])
+    assert list(out.iterdir()) == []
+
+
+async def test_verification_mismatch_is_retried_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "s.bin"
+    src.write_bytes(b"data" * 100)
+    real, calls = copier_mod._verify_on_disk, []
+
+    def flaky(path: Path) -> str:
+        calls.append(path)
+        return "bad" if len(calls) == 1 else real(path)
+
+    monkeypatch.setattr(copier_mod, "_verify_on_disk", flaky)
+    [report] = await Copier().copy_group([CopyRequest(src, tmp_path / "out" / "s.bin")])
+    assert len(calls) == 2 and report.dest.read_bytes() == src.read_bytes()
+
+    monkeypatch.setattr(copier_mod, "_verify_on_disk", lambda _: "bad")
+    with pytest.raises(CopyVerificationError):
+        await Copier().copy_group([CopyRequest(src, tmp_path / "out" / "t.bin")])
+    assert not (tmp_path / "out" / "t.bin").exists()

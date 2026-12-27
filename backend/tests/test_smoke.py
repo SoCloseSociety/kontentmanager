@@ -8,7 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 async def test_health_ok() -> None:
     app = create_app()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client:
         resp = await client.get("/api/health")
     assert resp.status_code == 200
     body = resp.json()

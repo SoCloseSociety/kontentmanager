@@ -9,17 +9,14 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_PY="$REPO_ROOT/.venv/bin/python"
-DIST="$REPO_ROOT/frontend/dist"
 APP="${1:-$REPO_ROOT/dist/KontentManager.app}"
 
 if [ ! -x "$VENV_PY" ]; then
   echo ">> Missing venv at $VENV_PY. Run scripts/dev.sh once first." >&2
   exit 1
 fi
-if [ ! -d "$DIST" ]; then
-  echo ">> Building frontend (frontend/dist missing)"
-  (cd "$REPO_ROOT/frontend" && npm run build)
-fi
+echo ">> Building frontend"
+(cd "$REPO_ROOT/frontend" && npm run build)
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
@@ -47,6 +44,7 @@ PLIST
 cat > "$APP/Contents/MacOS/KontentManager" <<LAUNCH
 #!/bin/bash
 # Production launch: serves the built frontend and opens the window (no Vite, no KM_DEV).
+mkdir -p "\$HOME/Library/Logs/KontentManager"
 # Output is captured so a launch failure from Finder/Dock (no terminal) is diagnosable.
 exec >> "\$HOME/Library/Logs/KontentManager/launcher.log" 2>&1
 echo "=== launch \$(date) ==="

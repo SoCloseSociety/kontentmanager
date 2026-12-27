@@ -16,13 +16,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useBrowseVolume } from "@/hooks/queries/useCards";
 import type { BrowseEntry } from "@/lib/api-types";
-
-function formatBytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} Go`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(0)} Mo`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(0)} Ko`;
-  return `${n} o`;
-}
+import { formatBytes, kindLabel } from "@/lib/format";
 
 function formatDate(mtime: number): string {
   const d = new Date(mtime * 1000);
@@ -89,12 +83,22 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
 
       <div className="overflow-hidden rounded-xl border border-border-subtle">
         {/* Column header */}
-        <div className="grid grid-cols-[28px_1fr_90px_90px_110px] items-center gap-2 border-b border-border-subtle bg-bg-void/40 px-3 py-2 text-[11px] uppercase tracking-wider text-text-muted">
-          <span />
+        <div className="grid grid-cols-[28px_minmax(0,1fr)_90px_90px_110px] items-center gap-2 border-b border-border-subtle bg-bg-void/40 px-3 py-2 text-[11px] uppercase tracking-wider text-text-muted">
+          <input
+            type="checkbox"
+            className="accent-cyan-core"
+            disabled={!data || data.entries.length === 0}
+            checked={!!data && data.entries.length > 0 && data.entries.every((e) => selected.has(e.rel_path))}
+            onChange={(ev) => {
+              const want = ev.target.checked;
+              for (const e of data?.entries ?? []) if (selected.has(e.rel_path) !== want) onToggle(e.rel_path, e.is_dir);
+            }}
+            aria-label="Sélectionner tout le dossier"
+          />
           <span>Nom</span>
           <span>Type</span>
           <span className="text-right">Taille</span>
-          <span className="text-right">Modifie</span>
+          <span className="text-right">Modifié</span>
         </div>
 
         <div className="max-h-[55vh] overflow-y-auto">
@@ -102,13 +106,15 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
             <div className="flex items-center gap-2 p-4 text-sm text-text-muted">
               <Loader2 size={15} className="animate-spin" /> Lecture du dossier...
             </div>
+          ) : browse.isError ? (
+            <div className="p-4 text-sm text-warning">{browse.error.message}</div>
           ) : !data || data.entries.length === 0 ? (
             <div className="p-4 text-sm text-text-muted">Dossier vide.</div>
           ) : (
             data.entries.slice(0, visible).map((e) => (
               <div
                 key={e.rel_path}
-                className={`grid grid-cols-[28px_1fr_90px_90px_110px] items-center gap-2 border-b border-border-subtle/40 px-3 py-1.5 text-sm hover:bg-bg-surface/40 ${
+                className={`grid grid-cols-[28px_minmax(0,1fr)_90px_90px_110px] items-center gap-2 border-b border-border-subtle/40 px-3 py-1.5 text-sm hover:bg-bg-surface/40 ${
                   e.already_imported ? "opacity-50" : ""
                 }`}
               >
@@ -117,7 +123,7 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
                   className="accent-cyan-core"
                   checked={selected.has(e.rel_path)}
                   onChange={() => onToggle(e.rel_path, e.is_dir)}
-                  aria-label={`Selectionner ${e.name}`}
+                  aria-label={`Sélectionner ${e.name}`}
                 />
                 <button
                   onClick={() => (e.is_dir ? setPath(e.rel_path) : onPreview(e))}
@@ -125,10 +131,10 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
                 >
                   <KindIcon kind={e.kind} />
                   <span className="truncate">{e.name}</span>
-                  {e.already_imported && <CheckCheck size={12} className="shrink-0 text-emerald-400" />}
+                  {e.already_imported && <CheckCheck size={12} aria-label="Déjà importé" className="shrink-0 text-emerald-400" />}
                 </button>
                 <span className="truncate text-xs text-text-muted">
-                  {e.is_dir ? `${e.child_count ?? "?"} elem.` : e.kind}
+                  {e.is_dir ? `${e.child_count ?? "?"} élém.` : kindLabel(e.kind)}
                 </span>
                 <span className="text-right text-xs text-text-muted">
                   {e.is_dir ? "" : formatBytes(e.size_bytes)}

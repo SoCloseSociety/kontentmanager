@@ -30,7 +30,7 @@ async def list_projects(include_archived: bool = False, include_deleted: bool = 
 async def get_project(project_id: str) -> dict[str, Any]:
     row = await ProjectManager().get(project_id)
     if row is None:
-        return err("PROJECT_NOT_FOUND", "project not found")
+        return err("PROJECT_NOT_FOUND", "projet introuvable")
     return ok(row.model_dump(mode="json"))
 
 
@@ -46,7 +46,7 @@ async def update_project(project_id: str, payload: ProjectUpdate) -> dict[str, A
     svc = ProjectManager()
     row = await svc.update(project_id, payload)
     if row is None:
-        return err("PROJECT_NOT_FOUND", "project not found")
+        return err("PROJECT_NOT_FOUND", "projet introuvable")
     return ok(row.model_dump(mode="json"))
 
 

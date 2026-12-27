@@ -6,7 +6,7 @@ import mimetypes
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
@@ -34,8 +34,8 @@ async def list_files(
     project_id: str | None = None,
     category: str | None = None,
     search: str | None = None,
-    limit: int = 200,
-    offset: int = 0,
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
     async with get_session() as s:
         stmt = select(IngestedFile)
@@ -44,11 +44,15 @@ async def list_files(
         if category:
             stmt = stmt.where(IngestedFile.file_category == category)
         if search:
-            like = f"%{search}%"
+            # autoescape: "_" is a LIKE wildcard and appears in nearly every camera file name.
             stmt = stmt.where(
-                or_(IngestedFile.original_name.ilike(like), IngestedFile.camera_model.ilike(like))
+                or_(
+                    IngestedFile.original_name.icontains(search, autoescape=True),
+                    IngestedFile.camera_model.icontains(search, autoescape=True),
+                )
             )
-        stmt = stmt.order_by(IngestedFile.ingested_at.desc()).limit(limit).offset(offset)
+        # id breaks ties so pages never overlap (a whole import can share the same second).
+        stmt = stmt.order_by(IngestedFile.ingested_at.desc(), IngestedFile.id.desc()).limit(limit).offset(offset)
         rows = (await s.execute(stmt)).scalars().all()
         out = []
         for r in rows:
@@ -83,9 +87,9 @@ async def reveal(req: RevealRequest) -> dict[str, Any]:
     async with get_session() as s:
         row = await s.get(IngestedFile, req.file_id)
     if row is None:
-        return err("FILE_NOT_FOUND", "file not found")
+        return err("FILE_NOT_FOUND", "fichier introuvable")
     if not Path(row.dest_path).exists():
-        return err("FILE_MISSING_ON_DISK", "file not found on disk")
+        return err("FILE_MISSING_ON_DISK", "fichier absent du disque")
     await asyncio.create_subprocess_exec("open", "-R", row.dest_path)
     return ok({"revealed": row.dest_path})
 
@@ -104,9 +108,9 @@ async def media(file_id: str) -> FileResponse | dict[str, Any]:
     async with get_session() as s:
         row = await s.get(IngestedFile, file_id)
     if row is None:
-        return err("FILE_NOT_FOUND", "file not found")
+        return err("FILE_NOT_FOUND", "fichier introuvable")
     path = Path(row.dest_path)
     if not path.exists():
-        return err("FILE_MISSING_ON_DISK", "file not found on disk")
+        return err("FILE_MISSING_ON_DISK", "fichier absent du disque")
     media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return FileResponse(path, media_type=media_type, filename=path.name)

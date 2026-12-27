@@ -54,7 +54,7 @@ def list_destinations(backup_volume_uuid: str | None = None) -> list[dict[str, o
     out.append(
         Destination(
             path=str(library),
-            label="Bibliotheque interne",
+            label="Bibliothèque interne",
             kind="internal",
             free_bytes=free,
             total_bytes=total,

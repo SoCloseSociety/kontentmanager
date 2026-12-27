@@ -13,19 +13,26 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 from app.core import binaries, paths
 from app.core.logger import logger
 
 THUMB_SIZE = 360
-CHUNK = 1024 * 1024
+# A damaged clip can make ffmpeg spin forever; without a limit four of them block every thumbnail.
+_TOOL_TIMEOUT_SEC = 45
 
 
 class ThumbnailEngine:
     def __init__(self, workers: int = 4) -> None:
         self._sem = asyncio.Semaphore(workers)
+        self._locks: dict[str, asyncio.Lock] = {}
 
     def cached_path(self, content_hash: str) -> Path:
         bucket = content_hash[:2]
@@ -37,22 +44,64 @@ class ThumbnailEngine:
         cached = self.cached_path(content_hash)
         if cached.exists():
             return cached
-        async with self._sem:
-            try:
-                if category == "photo":
-                    await asyncio.to_thread(_thumb_photo, source, cached)
-                elif category == "raw":
-                    await asyncio.to_thread(_thumb_raw, source, cached)
-                elif category == "video":
-                    await _thumb_video(source, cached)
-                elif category == "audio":
-                    await _thumb_audio(source, cached)
-                else:
-                    return None
-            except Exception as exc:
-                logger.warning("Thumbnail failed for {} ({}): {}", source, category, exc)
-                return None
-        return cached if cached.exists() else None
+        lock = self._locks.setdefault(content_hash, asyncio.Lock())
+        try:
+            async with lock, self._sem:
+                return await self._generate_locked(source, cached, category)
+        finally:
+            if not lock.locked():
+                self._locks.pop(content_hash, None)
+
+    async def _generate_locked(self, source: Path, cached: Path, category: str) -> Path | None:
+        if cached.exists():
+            return cached
+        # Written aside then renamed: a crash or a failed ffmpeg must not leave a truncated PNG that
+        # the cache would serve forever.
+        tmp = cached.with_name(f"{cached.stem}.tmp.png")
+        try:
+            if category == "photo":
+                await asyncio.to_thread(_thumb_photo, source, tmp)
+            elif category == "raw":
+                await asyncio.to_thread(_thumb_raw, source, tmp)
+            elif category == "video":
+                await _thumb_video(source, tmp)
+            elif category == "audio":
+                await _thumb_audio(source, tmp)
+            if tmp.exists() and tmp.stat().st_size > 0:
+                os.replace(tmp, cached)
+                return cached
+        except Exception as exc:
+            logger.warning("Thumbnail failed for {} ({}): {}", source, category, exc)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return None
+
+
+def _save_thumb(im: Image.Image, dest: Path) -> None:
+    from PIL import ImageOps
+
+    # Cameras store portrait shots sideways plus an EXIF flag; apply it or the thumbnail lies flat.
+    upright = ImageOps.exif_transpose(im)
+    if upright.mode not in ("RGB", "RGBA"):
+        upright = upright.convert("RGB")
+    upright.thumbnail((THUMB_SIZE, THUMB_SIZE))
+    upright.save(dest, format="PNG")
+
+
+async def _run_tool(*args: str) -> bytes:
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=_TOOL_TIMEOUT_SEC)
+    except (TimeoutError, asyncio.CancelledError):
+        proc.kill()
+        await proc.wait()
+        raise
+    return out
 
 
 def _thumb_photo(src: Path, dest: Path) -> None:
@@ -65,26 +114,24 @@ def _thumb_photo(src: Path, dest: Path) -> None:
     except ImportError:
         pass
     with Image.open(src) as opened:
-        im = opened.convert("RGB") if opened.mode not in ("RGB", "RGBA") else opened
-        im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-        im.save(dest, format="PNG", optimize=True)
+        _save_thumb(opened, dest)
 
 
 def _thumb_raw(src: Path, dest: Path) -> None:
     from PIL import Image
 
     try:
+        import numpy as np
         import rawpy
 
         with rawpy.imread(str(src)) as raw:
             thumb = raw.extract_thumb()
             im: Image.Image
-            if thumb.format == rawpy.ThumbFormat.JPEG:  # type: ignore[attr-defined]
+            if thumb.format == rawpy.ThumbFormat.JPEG:
                 im = Image.open(io.BytesIO(thumb.data))
             else:
-                im = Image.fromarray(thumb.data)  # type: ignore[arg-type]
-            im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-            im.save(dest, format="PNG")
+                im = Image.fromarray(np.asarray(thumb.data))
+            _save_thumb(im, dest)
             return
     except Exception as exc:
         logger.debug("rawpy thumb failed for {}: {}", src, exc)
@@ -95,47 +142,36 @@ def _thumb_raw(src: Path, dest: Path) -> None:
             [binaries.resolve("exiftool"), "-b", "-PreviewImage", str(src)],
             check=False,
             capture_output=True,
+            timeout=_TOOL_TIMEOUT_SEC,
         )
         if out.returncode == 0 and out.stdout:
-            im = Image.open(io.BytesIO(out.stdout))
-            im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-            im.save(dest, format="PNG")
+            _save_thumb(Image.open(io.BytesIO(out.stdout)), dest)
     except FileNotFoundError:
         pass
 
 
 async def _thumb_video(src: Path, dest: Path) -> None:
-    probe = await asyncio.create_subprocess_exec(
-        binaries.resolve("ffprobe"), "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=nw=1:nk=1", str(src),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    out, _ = await probe.communicate()
     duration = 0.0
     try:
+        out = await _run_tool(
+            binaries.resolve("ffprobe"), "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=nw=1:nk=1", str(src),
+        )
         duration = float(out.decode().strip())
-    except (TypeError, ValueError):
-        duration = 0.0
-    ts = max(0.1, duration * 0.1)
-    proc = await asyncio.create_subprocess_exec(
-        binaries.resolve("ffmpeg"), "-y", "-ss", f"{ts:.2f}", "-i", str(src),
+    except (OSError, ValueError):
+        pass  # no ffprobe or no duration: take the first frame
+    await _run_tool(
+        binaries.resolve("ffmpeg"), "-y", "-v", "error", "-ss", f"{duration * 0.1:.2f}", "-i", str(src),
         "-frames:v", "1", "-vf", f"scale={THUMB_SIZE}:-1", str(dest),
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
     )
-    await proc.wait()
 
 
 async def _thumb_audio(src: Path, dest: Path) -> None:
-    proc = await asyncio.create_subprocess_exec(
-        binaries.resolve("ffmpeg"), "-y", "-i", str(src),
+    await _run_tool(
+        binaries.resolve("ffmpeg"), "-y", "-v", "error", "-i", str(src),
         "-filter_complex", f"showwavespic=s={THUMB_SIZE}x{THUMB_SIZE // 3}:colors=#8b5cf6",
         "-frames:v", "1", str(dest),
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
     )
-    await proc.wait()
 
 
 thumbnail_engine = ThumbnailEngine()

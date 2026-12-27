@@ -55,11 +55,11 @@ async def enable(req: EnableRequest) -> dict[str, Any]:
 async def upload(req: UploadRequest) -> dict[str, Any]:
     cfg = config_mod.load()
     if not cfg.cloud_enabled:
-        return err("CLOUD_DISABLED", "cloud upload is disabled in settings")
+        return err("CLOUD_DISABLED", "envoi cloud désactivé dans les réglages")
     if not cloud.is_available():
-        return err("RCLONE_MISSING", "rclone is not installed")
+        return err("RCLONE_MISSING", "rclone n'est pas installé")
     if not req.remote:
-        return err("NO_REMOTE", "no cloud remote selected")
+        return err("NO_REMOTE", "aucun compte cloud sélectionné")
 
     # Run in the background so the request returns immediately; progress is on the event bus.
     async def _run() -> None:

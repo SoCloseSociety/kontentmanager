@@ -1,15 +1,18 @@
-"""Compression service: H.265 video, RAW 7z archives, lossless/lossy audio.
+"""Compression service: H.264 -> H.265 video, one job at a time.
 
-Opt-in, non-destructive (see ADR 006). Thermal throttling pauses the queue if the Mac
-is running hot (via `pmset -g therm`).
+Opt-in, non-destructive (see ADR 006): the original is never touched, and an output is only published
+once its duration matches the source. Thermal throttling pauses the queue if the Mac is running hot
+(via `pmset -g therm`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import shutil
 import subprocess
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -18,30 +21,42 @@ from app.core import binaries
 from app.core.logger import logger
 from app.db.models import CompressionJob, IngestedFile
 from app.db.session import get_session
+from app.services import formats
 from app.services.events import bus
+from app.utils import fsnames
+from app.utils.clock import utcnow
 from app.utils.ids import new_id
 
-H264_PRESETS = {
+H265_PRESETS = {
     "archive": ("slow", "22"),
     "balanced": ("medium", "24"),
     "aggressive": ("fast", "26"),
 }
 
-PROTECTED_CODECS = {"prores", "dnxhd", "dnxhr", "dvcpro", "avc_intra", "braw", "r3d"}
+_ALREADY_EFFICIENT = {"hevc", "av1", "vp9"}
+# Container rounding plus a trailing frame; anything beyond means a truncated encode.
+_DURATION_TOLERANCE_SEC = 1.0
 
 
-@dataclass(slots=True)
-class JobReport:
-    job_id: str
-    status: str
-    size_before: int
-    size_after: int
+class JobCancelledError(Exception):
+    """The user cancelled the running job."""
 
 
 class CompressionService:
     def __init__(self) -> None:
-        self._running = False
         self._paused = False
+        self._proc: asyncio.subprocess.Process | None = None
+        self._current_job: str | None = None
+        self._percent = 0.0
+        self._cancel_requested = False
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def progress(self) -> dict[str, float]:
+        """Percent done of the running job, keyed by job id."""
+        return {self._current_job: round(self._percent, 1)} if self._current_job else {}
 
     async def run_forever(self, idle_sleep: float = 3.0, busy_sleep: float = 0.5) -> None:
         """Background worker: drain the queue one job at a time. Started in the app lifespan so
@@ -75,9 +90,37 @@ class CompressionService:
         async with get_session() as s:
             source = await s.get(IngestedFile, file_id)
             if source is None:
-                raise ValueError("file not found")
-            if source.protected or (source.codec and source.codec.lower() in PROTECTED_CODECS):
-                raise ValueError("file is protected from compression")
+                raise ValueError("fichier introuvable")
+            if preset not in H265_PRESETS:
+                raise ValueError(f"preset inconnu : {preset}")
+            path = Path(source.dest_path)
+            if source.file_category != "video":
+                raise ValueError("seules les vidéos peuvent être compressées")
+            if source.is_compressed:
+                raise ValueError("ce fichier est déjà une version compressée")
+            if not path.exists():
+                raise ValueError("fichier absent du disque")
+            # Ask the file itself: rows imported before codecs were recorded have none, and a missing
+            # codec must never read as "safe to re-encode".
+            codec = (await _probe(path)).codec or (source.codec or "").lower()
+            if (
+                source.protected
+                or codec in formats.INTERMEDIATE_CODECS
+                or path.suffix.lower() in formats.UNCOMPRESSIBLE_EXT
+            ):
+                raise ValueError("fichier protégé : ce format ne doit pas être recompressé")
+            if codec in _ALREADY_EFFICIENT:
+                raise ValueError(f"déjà encodé en {codec}, aucun gain à attendre")
+            pending = (
+                await s.execute(
+                    select(CompressionJob.id).where(
+                        CompressionJob.source_file_id == file_id,
+                        CompressionJob.status.in_(("queued", "running")),
+                    )
+                )
+            ).scalars().first()
+            if pending is not None:
+                return pending
             job = CompressionJob(
                 id=new_id("job_"),
                 source_file_id=file_id,
@@ -94,33 +137,63 @@ class CompressionService:
         """Process one ready job. Returns 1 if handled, 0 otherwise."""
         if self._paused:
             return 0
+        stmt = select(CompressionJob).where(CompressionJob.status == "queued").order_by(
+            CompressionJob.priority.desc(), CompressionJob.created_at
+        ).limit(1)
+        async with get_session() as s:
+            if (await s.execute(stmt)).scalar_one_or_none() is None:
+                return 0
+        # Checked only when there is work: this spawns a process, and the loop ticks every 3 s.
         if await asyncio.to_thread(_cpu_too_hot):
             logger.warning("CPU thermal pressure, pausing compression")
             return 0
         async with get_session() as s:
-            stmt = select(CompressionJob).where(CompressionJob.status == "queued").order_by(
-                CompressionJob.priority.desc(), CompressionJob.created_at
-            ).limit(1)
             job = (await s.execute(stmt)).scalar_one_or_none()
             if job is None:
                 return 0
             job.status = "running"
-            job.started_at = datetime.utcnow()
+            job.started_at = utcnow()
             await s.commit()
+        self._current_job = job.id
+        self._percent = 0.0
+        self._cancel_requested = False
 
         try:
             await self._execute(job.id)
+        except JobCancelledError:
+            await self._close(job.id, "cancelled", None)
         except Exception as exc:
             logger.exception("Compression job {} failed: {}", job.id, exc)
-            async with get_session() as s:
-                row = await s.get(CompressionJob, job.id)
-                if row is not None:
-                    row.status = "failed"
-                    row.error_message = str(exc)[:400]
-                    row.ended_at = datetime.utcnow()
-                    await s.commit()
-            return 1
+            await self._close(job.id, "failed", str(exc)[:400])
+            await bus.publish("compression.failed", {"job_id": job.id, "error": str(exc)[:200]})
+        finally:
+            self._current_job = None
         return 1
+
+    async def _close(self, job_id: str, status: str, error: str | None) -> None:
+        async with get_session() as s:
+            row = await s.get(CompressionJob, job_id)
+            if row is not None:
+                row.status = status
+                row.error_message = error
+                row.ended_at = utcnow()
+                await s.commit()
+
+    async def cancel(self, job_id: str) -> bool:
+        """Cancel a queued job, or stop the running one and drop its partial output."""
+        if job_id == self._current_job:
+            self._cancel_requested = True
+            if self._proc is not None and self._proc.returncode is None:
+                self._proc.kill()
+            return True
+        async with get_session() as s:
+            row = await s.get(CompressionJob, job_id)
+            if row is None or row.status != "queued":
+                return False
+            row.status = "cancelled"
+            row.ended_at = utcnow()
+            await s.commit()
+            return True
 
     async def _execute(self, job_id: str) -> None:
         async with get_session() as s:
@@ -129,11 +202,17 @@ class CompressionService:
                 return
             source = await s.get(IngestedFile, job.source_file_id)
             if source is None:
-                raise ValueError("source file vanished")
+                raise ValueError("fichier source introuvable en base")
             src_path = Path(source.dest_path)
             if not src_path.exists():
-                raise FileNotFoundError(src_path)
-            out_path = src_path.with_name(src_path.stem + ".h265.mp4")
+                raise FileNotFoundError(f"fichier source absent : {src_path.name}")
+            previous = (
+                await s.execute(
+                    select(IngestedFile).where(
+                        IngestedFile.compressed_from_id == source.id, IngestedFile.is_compressed == 1
+                    )
+                )
+            ).scalars().first()
             # Captured now so the indexed output inherits the original's shot metadata.
             meta: dict[str, object] = {
                 "project_id": source.project_id,
@@ -149,46 +228,95 @@ class CompressionService:
             }
             source_id = source.id
 
-        preset = H264_PRESETS.get(job.preset or "balanced", H264_PRESETS["balanced"])
-        proc = await asyncio.create_subprocess_exec(
-            binaries.resolve("ffmpeg"), "-y", "-i", str(src_path),
-            "-c:v", "libx265", "-preset", preset[0], "-crf", preset[1],
-            "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart",
-            str(out_path),
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
+        # Re-running a job replaces its own earlier output; anything else gets a fresh name, so
+        # C0001.MOV never overwrites the C0001.h265.mp4 made from C0001.MP4.
+        out_path = (
+            Path(previous.dest_path)
+            if previous is not None
+            else fsnames.reserve(src_path.parent, src_path.stem + ".h265.mp4")
         )
+        tmp_path = out_path.with_name(out_path.name + ".kmtmp")
         try:
-            _, stderr = await proc.communicate()
-        except asyncio.CancelledError:
-            # Shutdown mid-encode: kill ffmpeg and drop the partial output so it cannot be mistaken
-            # for a finished file or leak as an orphan process.
-            proc.kill()
-            await proc.wait()
-            out_path.unlink(missing_ok=True)
-            raise
-        if proc.returncode != 0:
-            out_path.unlink(missing_ok=True)
-            raise RuntimeError(f"ffmpeg rc={proc.returncode}: {stderr.decode()[:400]}")
-
-        size_after = out_path.stat().st_size
-        await self._index_output(out_path, size_after, meta, source_id)
+            await self._encode(src_path, tmp_path, job.preset or "balanced")
+            size_after = tmp_path.stat().st_size
+            size_before = src_path.stat().st_size
+            if size_after >= size_before:
+                raise RuntimeError("aucun gain : la version H.265 est plus lourde que l'original")
+            os.replace(tmp_path, out_path)
+            output_id = await self._index_output(out_path, size_after, meta, source_id)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+            fsnames.release([out_path])
         async with get_session() as s:
             j = await s.get(CompressionJob, job_id)
             if j is not None:
                 j.status = "completed"
-                j.ended_at = datetime.utcnow()
+                j.ended_at = utcnow()
                 j.size_after = size_after
+                j.output_file_id = output_id
                 await s.commit()
         await bus.publish(
             "compression.completed",
-            {"job_id": job_id, "size_before": j.size_before if j else 0, "size_after": size_after},
+            {"job_id": job_id, "size_before": size_before, "size_after": size_after},
         )
+
+    async def _encode(self, src: Path, out: Path, preset_name: str) -> None:
+        speed, crf = H265_PRESETS.get(preset_name, H265_PRESETS["balanced"])
+        source_info = await _probe(src)
+        free = shutil.disk_usage(out.parent).free
+        if free < src.stat().st_size:
+            raise RuntimeError("espace disque insuffisant pour compresser ce fichier")
+        proc = await asyncio.create_subprocess_exec(
+            binaries.resolve("ffmpeg"), "-y", "-nostdin", "-hide_banner", "-v", "error",
+            "-progress", "pipe:1", "-i", str(src),
+            # Every audio track, not just the "best" one ffmpeg picks: multi-mic clips carry several.
+            "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0",
+            # hvc1 rather than the default hev1, otherwise QuickTime and Finder refuse to play it.
+            "-c:v", "libx265", "-preset", speed, "-crf", crf, "-tag:v", "hvc1",
+            "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart",
+            "-f", "mp4", str(out),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        self._proc = proc
+        if self._cancel_requested:  # cancelled while the source was being probed
+            proc.kill()
+        try:
+            _, stderr = await asyncio.gather(self._track(proc, source_info.duration), _drain(proc.stderr))
+            await proc.wait()
+        except asyncio.CancelledError:
+            # Shutdown mid-encode: do not leave ffmpeg running after the app is gone.
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+            raise
+        finally:
+            self._proc = None
+        if self._cancel_requested:
+            raise JobCancelledError
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg rc={proc.returncode}: {stderr.decode(errors='ignore').strip()[-300:]}")
+        result = await _probe(out)
+        if (
+            source_info.duration is not None
+            and result.duration is not None
+            and abs(source_info.duration - result.duration) > _DURATION_TOLERANCE_SEC
+        ):
+            raise RuntimeError(
+                f"duree incoherente ({result.duration:.1f}s au lieu de {source_info.duration:.1f}s)"
+            )
+
+    async def _track(self, proc: asyncio.subprocess.Process, duration: float | None) -> None:
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            key, _, value = raw.decode(errors="ignore").strip().partition("=")
+            if key == "out_time_us" and duration and value.isdigit():
+                self._percent = min(99.0, int(value) / 1_000_000 / duration * 100)
 
     async def _index_output(
         self, out_path: Path, size_bytes: int, meta: dict[str, object], source_id: str
-    ) -> None:
+    ) -> str:
         """Register the compressed file as a library item linked to its source, so it is visible and
         manageable like any other file. Upserts on dest_path so re-compression does not duplicate."""
         from app.services.hasher import full_hash, partial_hash
@@ -204,10 +332,11 @@ class CompressionService:
                 existing.partial_hash = partial
                 existing.size_bytes = size_bytes
                 await s.commit()
-                return
+                return existing.id
+            file_id = new_id("fil_")
             s.add(
                 IngestedFile(
-                    id=new_id("fil_"),
+                    id=file_id,
                     content_hash=content,
                     partial_hash=partial,
                     size_bytes=size_bytes,
@@ -230,12 +359,44 @@ class CompressionService:
                 )
             )
             await s.commit()
+            return file_id
 
     def pause(self) -> None:
         self._paused = True
 
     def resume(self) -> None:
         self._paused = False
+
+
+@dataclass(slots=True)
+class _MediaInfo:
+    codec: str | None = None
+    duration: float | None = None
+
+
+async def _probe(path: Path) -> _MediaInfo:
+    """Video codec and duration from ffprobe. Empty when ffprobe is missing or the file unreadable."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            binaries.resolve("ffprobe"), "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=codec_name:format=duration", "-of", "json", str(path),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await proc.communicate()
+        data = json.loads(out or b"{}")
+    except (OSError, ValueError):
+        return _MediaInfo()
+    streams = data.get("streams") or [{}]
+    try:
+        duration: float | None = float(data.get("format", {}).get("duration"))
+    except (TypeError, ValueError):
+        duration = None
+    return _MediaInfo(codec=streams[0].get("codec_name"), duration=duration)
+
+
+async def _drain(stream: asyncio.StreamReader | None) -> bytes:
+    return await stream.read() if stream is not None else b""
 
 
 _THERMAL_PAUSE_BELOW = 80

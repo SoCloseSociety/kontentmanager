@@ -13,7 +13,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import Connection, event
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core import paths
+from app.core.logger import logger
 from app.db.models import Base
 
 
@@ -64,6 +66,19 @@ async def init_db() -> None:
     """Create tables if they don't exist. For dev. Use Alembic for migrations in release."""
     async with get_engine().begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_ensure_indexes)
+
+
+def _ensure_indexes(conn: Connection) -> None:
+    """create_all skips indexes of tables that already exist, so a database created by an older
+    version would silently miss the dedup constraint. Add whatever is missing."""
+    for table in Base.metadata.sorted_tables:
+        for index in table.indexes:
+            try:
+                with conn.begin_nested():
+                    index.create(conn, checkfirst=True)
+            except SQLAlchemyError as exc:
+                logger.warning("Index {} not created (existing duplicates?): {}", index.name, exc)
 
 
 @asynccontextmanager

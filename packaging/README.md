@@ -4,9 +4,9 @@
 
 Le `.app` est **auto-contenu** (Python + dependances embarques par pyinstaller). Il utilise ffmpeg /
 exiftool du systeme via `app/core/binaries.py` (resolution /opt/homebrew puis PATH). Pour un build
-portable vers une machine vierge, lancer d'abord `scripts/fetch_bins.sh` pour bundler ffmpeg/exiftool.
+portable vers une machine vierge, lancer d'abord `scripts/fetch_bins.sh` pour bundler ffmpeg/ffprobe (exiftool reste une etape manuelle).
 
-Build verifie (commandes reelles) :
+`scripts/build_macos.sh` enchaine tout. En detail :
 
 ```bash
 cd frontend && npm run build && cd ..            # produit frontend/dist
@@ -21,8 +21,6 @@ hdiutil create -volname KontentManager -srcfolder dist-app/dmg-staging -ov -form
     dist-app/KontentManager.dmg
 rm -rf dist-app/dmg-staging
 ```
-
-(ou `scripts/build_macos.sh` qui enchaine tout.)
 
 Produit : `dist-app/KontentManager.app` (~86 Mo) et `dist-app/KontentManager.dmg` (~42 Mo).
 

@@ -1,8 +1,10 @@
-import { ArrowLeft, ArrowUpFromLine, Check, FolderInput, Images, Link2, Loader2, Play, Rows3, Sparkles, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ArrowUpFromLine, Check, FolderInput, HardDriveDownload, Images, Link2, Loader2, Play, Rows3, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
+import { Thumb } from "@/components/library/Thumb";
 import { FilesView } from "@/components/cards/FilesView";
+import { ImportResult } from "@/components/cards/ImportResult";
 import { Lightbox } from "@/components/library/Lightbox";
 import { ProjectPicker } from "@/components/projects/ProjectPicker";
 import { Badge } from "@/components/ui/Badge";
@@ -10,31 +12,30 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useCardGallery, useCards, useEjectCard, useUpsertMapping } from "@/hooks/queries/useCards";
-import { useCancelIngest, useDestinations, useRunIngest } from "@/hooks/queries/useIngest";
+import { useCancelIngest, useCardSuggestion, useDestinations, useImportRuns, useStartIngest } from "@/hooks/queries/useIngest";
 import { useProjects } from "@/hooks/queries/useProjects";
-import { useImportProgress } from "@/hooks/useImportProgress";
 import type { BrowseEntry, GalleryEntry } from "@/lib/api-types";
+import { formatBytes, kindLabel, plural } from "@/lib/format";
+import { summarizeRun } from "@/lib/import-summary";
 import { toast } from "@/lib/toast";
 
 const CATEGORIES = [
   { key: "", label: "Tous" },
   { key: "photo", label: "Photos" },
-  { key: "video", label: "Videos" },
+  { key: "video", label: "Vidéos" },
   { key: "raw", label: "RAW" },
   { key: "audio", label: "Audio" },
 ];
 
-function formatBytes(n: number): string {
-  if (n >= 1e12) return `${(n / 1e12).toFixed(1)} To`;
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} Go`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(0)} Mo`;
-  return `${(n / 1e3).toFixed(0)} Ko`;
-}
-
-type PreviewItem = { src: string; name: string; kind: string };
+type PreviewItem = { src: string; name: string; kind: string; index?: number };
 
 export function CardLibrary() {
   const { uuid = "" } = useParams<{ uuid: string }>();
+  // Keyed by card: a selection made on one card must never survive a jump to another.
+  return <CardHub key={uuid} uuid={uuid} />;
+}
+
+function CardHub({ uuid }: { uuid: string }) {
   const { data: cards = [] } = useCards();
   const { data: projects = [] } = useProjects(true);
   const card = cards.find((c) => c.volume_uuid === uuid);
@@ -53,20 +54,32 @@ export function CardLibrary() {
   // Track which selected entries are folders (only the Files view can select those) so the import bar
   // can be honest: a folder expands to many files on the backend.
   const [selectedDirs, setSelectedDirs] = useState<Set<string>>(new Set());
+  // The whole card, without listing its files: the only way to cover cards beyond the gallery limit.
+  const [wholeCard, setWholeCard] = useState(false);
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   // Render the grid in pages so a 2000-media card stays smooth to scroll.
   const PAGE = 120;
   const [visible, setVisible] = useState(PAGE);
 
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const [chosenProject, setChosenProject] = useState<string | null>(null);
   const [destPath, setDestPath] = useState<string | null>(null);
-  const [result, setResult] = useState<{ persisted: number; failed: number; skipped_dupes: number } | null>(null);
+  const [dismissedRun, setDismissedRun] = useState<string | null>(null);
+
+  // A linked card imports into its project without asking; an unknown one gets a scored suggestion.
+  const suggestion = useCardSuggestion(uuid, !!card && !card.mapped_project_id);
+  const detected = suggestion.data?.detection;
+  const candidate = detected && detected.score >= 50 ? detected.candidates[0] : undefined;
+  const projectId = chosenProject ?? card?.mapped_project_id ?? detected?.project_id ?? null;
 
   const gallery = useCardGallery(uuid, "", view === "gallery");
   const destinations = useDestinations(projectId);
-  const run = useRunIngest();
+  const start = useStartIngest();
   const cancelRun = useCancelIngest();
-  const progress = useImportProgress(run.isPending);
+  const { data: runs = [] } = useImportRuns();
+  const run = runs.find((x) => x.volume_uuid === uuid);
+  const running = run?.status === "running";
+  const importing = start.isPending || running;
+  const progress = running ? run.progress : null;
   const [destTouched, setDestTouched] = useState(false);
   // Anchor index for shift-click range selection in the gallery.
   const [anchor, setAnchor] = useState<number | null>(null);
@@ -77,15 +90,39 @@ export function CardLibrary() {
     setAnchor(null);
   }, [category, search, uuid]);
 
+  // The card itself is not a destination: a copy next to the original protects nothing.
+  const targets = useMemo(
+    () => (destinations.data ?? []).filter((d) => d.volume_uuid !== uuid),
+    [destinations.data, uuid],
+  );
+
   // Auto-pick a destination only until the user chooses one, so the 5s destinations refetch never
   // overwrites a manual choice. Prefer the project's backup drive when connected.
   useEffect(() => {
-    if (destTouched || !destinations.data || destinations.data.length === 0) return;
-    const backup = destinations.data.find((d) => d.is_backup_target);
-    setDestPath((backup ?? destinations.data.find((d) => d.kind === "internal") ?? destinations.data[0]).path);
-  }, [destinations.data, destTouched]);
+    if (destTouched) return;
+    const usable = targets.filter((d) => d.writable);
+    const pick = usable.find((d) => d.is_backup_target) ?? usable.find((d) => d.kind === "internal") ?? usable[0];
+    setDestPath(pick?.path ?? null);
+  }, [targets, destTouched]);
 
-  const allMedia = gallery.data?.entries ?? [];
+  // React once to the end of the import started from this page (the global watcher announces it).
+  const launched = useRef<{ id: string; projectId: string; remember: boolean } | null>(null);
+  const { mutate: linkCard } = upsertMapping;
+  useEffect(() => {
+    const mine = launched.current;
+    if (!mine || run?.id !== mine.id || run.status === "running") return;
+    launched.current = null;
+    // Keep the selection unless everything landed, so a retry does not need re-picking (files that
+    // succeeded are skipped as duplicates).
+    if (!summarizeRun(run).clean) return;
+    setSelected(new Set());
+    setSelectedDirs(new Set());
+    setWholeCard(false);
+    setAnchor(null);
+    if (mine.remember) linkCard({ volume_uuid: uuid, project_id: mine.projectId });
+  }, [run, uuid, linkCard]);
+
+  const allMedia = useMemo(() => gallery.data?.entries ?? [], [gallery.data]);
   const filteredMedia = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allMedia.filter((e) => {
@@ -136,6 +173,7 @@ export function CardLibrary() {
     }
   };
   const clearSelection = () => {
+    setWholeCard(false);
     setSelected(new Set());
     setSelectedDirs(new Set());
     setAnchor(null);
@@ -145,36 +183,28 @@ export function CardLibrary() {
   const mediaUrl = (rel: string) => `/api/cards/${uuid}/media?path=${encodeURIComponent(rel)}`;
   const viewSrc = (e: { rel_path: string; kind: string }) => (e.kind === "raw" ? thumb(e.rel_path) : mediaUrl(e.rel_path));
 
+  const hasSelection = wholeCard || selected.size > 0;
   const launch = () => {
-    if (!projectId || selected.size === 0) return;
-    run.mutate(
-      { volume_uuid: uuid, project_id: projectId, destination_root: destPath, include_other: true, subpaths: [...selected] },
+    if (!projectId || !destPath || !hasSelection) return;
+    start.mutate(
       {
-        onSuccess: (r) => {
-          setResult({ persisted: r.persisted, failed: r.failed, skipped_dupes: r.skipped_dupes });
-          if (r.cancelled) {
-            toast.error(`Import annule : ${r.persisted} importes avant l'arret. Selection conservee.`);
-          } else if (r.failed > 0) {
-            // Keep the selection so the user can retry the failures without re-picking everything
-            // (re-importing the ones that succeeded is a no-op: they dedup away).
-            toast.error(`${r.failed} echec(s), ${r.persisted} importes. Selection conservee pour reessayer.`);
-          } else {
-            clearSelection();
-            const extra = r.skipped_dupes > 0 ? `, ${r.skipped_dupes} doublons ignores` : "";
-            toast.success(`Import termine : ${r.persisted} fichiers${extra}`);
-          }
-          // Optionally remember this support for the project, so it is auto-detected next time.
-          if (remember && projectId && !r.cancelled && r.failed === 0) {
-            upsertMapping.mutate({ volume_uuid: uuid, project_id: projectId });
-          }
-        },
-        onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Import echoue (voir les Logs)"),
+        volume_uuid: uuid,
+        project_id: projectId,
+        destination_root: destPath,
+        include_other: true,
+        subpaths: wholeCard ? undefined : [...selected],
       },
+      { onSuccess: (r) => (launched.current = { id: r.id, projectId, remember: remember && !linkedProject }) },
     );
   };
+  const showAt = (index: number) => {
+    const e = filteredMedia[index];
+    if (e) setPreview({ src: viewSrc(e), name: e.name, kind: e.kind, index });
+  };
+  const percent = progress?.bytes_total ? Math.min(100, (progress.bytes_done / progress.bytes_total) * 100) : 0;
 
   return (
-    <div className="flex flex-col gap-4 pb-28">
+    <div className={`flex flex-col gap-4 ${hasSelection || importing ? "pb-96" : "pb-8"}`}>
       <Link to="/cards" className="flex w-fit items-center gap-1 text-sm text-text-muted hover:text-cyan-glow">
         <ArrowLeft size={14} /> Supports
       </Link>
@@ -186,13 +216,15 @@ export function CardLibrary() {
             {linkedProject && (
               <Badge tone="violet"><Link2 size={12} /> {linkedProject.name}</Badge>
             )}
-            <Button variant="ghost" disabled={eject.isPending} onClick={() => eject.mutate(uuid)}>
-              <ArrowUpFromLine size={14} /> Ejecter
+            <Button variant="ghost" disabled={eject.isPending} onClick={() => eject.mutate(uuid, { onSuccess: () => toast.success("Support éjecté") })}>
+              <ArrowUpFromLine size={14} /> Éjecter
+            </Button>
+            <Button variant="secondary" disabled={!card || importing} onClick={() => setWholeCard(true)}>
+              <HardDriveDownload size={14} /> Tout le support
             </Button>
           </div>
           <p className="text-sm text-text-secondary">
-            Parcours, visionne et importe. {gallery.data?.truncated && "Galerie limitee aux 2000 premiers medias. "}
-            Selectionne ce que tu veux importer (fichiers ou dossiers entiers).
+            Parcours, visionne, puis sélectionne ce que tu veux importer : fichiers, dossiers ou tout le support.
           </p>
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-border-subtle p-1">
@@ -211,16 +243,8 @@ export function CardLibrary() {
         </div>
       </header>
 
-      {result && (
-        <Card className="flex items-center justify-between border-emerald-500/30 bg-emerald-500/5 text-sm">
-          <span>
-            Import termine : {result.persisted} copies, {result.skipped_dupes} doublons ignores
-            {result.failed > 0 && `, ${result.failed} echecs`}.
-          </span>
-          <button onClick={() => setResult(null)} className="text-text-muted hover:text-text-primary">
-            <X size={16} />
-          </button>
-        </Card>
+      {run && !running && run.id !== dismissedRun && (
+        <ImportResult key={run.id} run={run} onDismiss={() => setDismissedRun(run.id)} />
       )}
 
       {view === "gallery" ? (
@@ -238,23 +262,25 @@ export function CardLibrary() {
             <Input placeholder="Rechercher par nom..." value={search} onChange={(e) => setSearch(e.target.value)} className="min-w-48 flex-1" />
             {filteredMedia.length > 0 && (
               <Button variant="ghost" onClick={selectAllGallery}>
-                <Sparkles size={14} /> Tout selectionner ({filteredMedia.length})
+                <Sparkles size={14} /> Tout sélectionner ({filteredMedia.length})
               </Button>
             )}
           </div>
           {gallery.data?.truncated && (
             <Card className="border-amber-500/30 bg-amber-500/5 text-xs text-amber-200/90">
-              Galerie limitee aux 2000 premiers medias : "Tout selectionner" ne couvre que ce qui est
-              affiche. Pour tout importer, passe en vue Fichiers et selectionne le dossier racine.
+              Galerie limitée aux 2000 premiers médias : "Tout sélectionner" ne couvre que ce qui est
+              affiché. Pour tout importer, utilise "Tout le support".
             </Card>
           )}
 
           {gallery.isPending ? (
             <Card className="flex items-center gap-2 text-sm text-text-muted">
-              <Loader2 size={16} className="animate-spin" /> Analyse des medias du support...
+              <Loader2 size={16} className="animate-spin" /> Analyse des médias du support...
             </Card>
+          ) : gallery.isError ? (
+            <Card className="text-sm text-warning">{gallery.error.message}</Card>
           ) : filteredMedia.length === 0 ? (
-            <Card className="text-sm text-text-muted">Aucun media pour ce filtre.</Card>
+            <Card className="text-sm text-text-muted">Aucun média pour ce filtre.</Card>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
               {filteredMedia.slice(0, visible).map((e: GalleryEntry, idx: number) => {
@@ -268,20 +294,14 @@ export function CardLibrary() {
                       onClick={(ev) => onGalleryToggle(idx, ev.shiftKey)}
                       className="absolute left-3 top-3 z-10 rounded bg-bg-void/70 p-0.5"
                       aria-pressed={sel}
-                      aria-label={sel ? `Deselectionner ${e.name}` : `Selectionner ${e.name}`}
-                      title="Selectionner (Maj+clic pour une plage)"
+                      aria-label={sel ? `Désélectionner ${e.name}` : `Sélectionner ${e.name}`}
+                      title="Sélectionner (Maj+clic pour une plage)"
                     >
                       <Check size={13} className={sel ? "text-cyan-glow" : "text-text-muted"} />
                     </button>
-                    <button onClick={() => setPreview({ src: viewSrc(e), name: e.name, kind: e.kind })} className="w-full text-left">
+                    <button onClick={() => showAt(idx)} className="w-full text-left">
                       <div className="relative">
-                        <img
-                          src={thumb(e.rel_path)}
-                          alt={e.name}
-                          loading="lazy"
-                          className="h-32 w-full rounded-lg object-cover"
-                          onError={(ev) => ((ev.currentTarget as HTMLImageElement).style.opacity = "0.15")}
-                        />
+                        <Thumb src={thumb(e.rel_path)} name={e.name} kind={e.kind} />
                         {(e.kind === "video" || e.kind === "audio") && (
                           <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
                             <Play size={24} className="text-white drop-shadow" />
@@ -290,7 +310,7 @@ export function CardLibrary() {
                       </div>
                       <div className="mt-1 truncate text-xs text-text-primary">{e.name}</div>
                       <div className="flex justify-between text-[10px] text-text-muted">
-                        <span className="font-mono">{e.kind}</span>
+                        <span className="font-mono">{kindLabel(e.kind)}</span>
                         <span>{formatBytes(e.size_bytes)}</span>
                       </div>
                     </button>
@@ -319,30 +339,32 @@ export function CardLibrary() {
       )}
 
       {/* Sticky import bar: every import (bulk or manual) flows through this selection. */}
-      {selected.size > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-elevated/95 px-6 py-3 backdrop-blur-xl">
+      {(hasSelection || importing) && (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-elevated/95 py-3 pl-20 pr-6 backdrop-blur-xl">
           <div className="mx-auto flex max-w-6xl flex-col gap-3">
-            {run.isPending && (
+            {importing && (
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between gap-3 text-xs text-text-secondary">
                   <span>Import en cours...</span>
                   <div className="flex items-center gap-2">
                     <span className="font-mono">
-                      {progress ? `${progress.done}/${progress.total}` : "preparation..."}
+                      {progress?.total
+                        ? `${progress.done}/${progress.total} · ${formatBytes(progress.bytes_done)} / ${formatBytes(progress.bytes_total)}`
+                        : "analyse du support..."}
                     </span>
                     <button
                       onClick={() => cancelRun.mutate(uuid)}
-                      disabled={cancelRun.isPending}
+                      disabled={cancelRun.isPending || cancelRun.isSuccess || !running}
                       className="rounded-md border border-border-subtle px-2 py-0.5 text-text-muted hover:border-rose-500/50 hover:text-rose-300 disabled:opacity-50"
                     >
-                      {cancelRun.isPending ? "Arret..." : "Annuler"}
+                      {cancelRun.isPending || cancelRun.isSuccess ? "Arrêt..." : "Annuler"}
                     </button>
                   </div>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-border-subtle">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-violet-glow to-cyan-glow transition-[width] duration-300"
-                    style={{ width: progress && progress.total ? `${(progress.done / progress.total) * 100}%` : "8%" }}
+                    style={{ width: `${Math.max(2, percent)}%` }}
                   />
                 </div>
                 {progress?.filename && (
@@ -350,20 +372,20 @@ export function CardLibrary() {
                 )}
               </div>
             )}
-            <div className="flex items-center justify-between gap-3">
+            {!importing && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-sm">
-                {(() => {
-                  const dirs = selectedDirs.size;
-                  const files = selected.size - dirs;
-                  const parts: string[] = [];
-                  if (files > 0) parts.push(`${files} fichier${files > 1 ? "s" : ""}`);
-                  if (dirs > 0) parts.push(`${dirs} dossier${dirs > 1 ? "s" : ""} entier${dirs > 1 ? "s" : ""}`);
-                  return (
-                    <>
-                      <strong>{parts.join(" + ")}</strong> a importer
-                    </>
-                  );
-                })()}
+                <strong>
+                  {wholeCard
+                    ? "Tout le support"
+                    : [
+                        selected.size > selectedDirs.size && plural(selected.size - selectedDirs.size, "fichier"),
+                        selectedDirs.size > 0 && `${plural(selectedDirs.size, "dossier")} (contenu entier)`,
+                      ]
+                        .filter(Boolean)
+                        .join(" + ")}
+                </strong>{" "}
+                à importer
               </span>
               <div className="flex items-center gap-2">
                 {(!projectId || !destPath) && (
@@ -372,33 +394,48 @@ export function CardLibrary() {
                   </span>
                 )}
                 <Button variant="ghost" onClick={clearSelection}>Vider</Button>
-                <Button onClick={launch} disabled={!projectId || !destPath || run.isPending}>
-                  {run.isPending ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
-                  Importer ({selected.size})
+                <Button onClick={launch} disabled={!projectId || !destPath}>
+                  <FolderInput size={14} /> Importer
                 </Button>
               </div>
             </div>
+            )}
 
-            <div className="grid gap-3 md:grid-cols-2">
-                <ProjectPicker selectedId={projectId} onSelect={setProjectId} />
+            {!importing && (
+            <div className="grid max-h-[42vh] gap-3 overflow-y-auto md:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-2">
+                  {candidate && candidate.project_id !== projectId && (
+                    <button
+                      onClick={() => setChosenProject(candidate.project_id)}
+                      className="flex items-center gap-2 rounded-lg border border-violet-core/40 bg-violet-core/10 px-3 py-2 text-left text-xs text-violet-glow"
+                    >
+                      <Sparkles size={13} className="shrink-0" />
+                      <span className="min-w-0 truncate">Projet suggéré : {candidate.project_name}</span>
+                    </button>
+                  )}
+                  <ProjectPicker selectedId={projectId} onSelect={setChosenProject} />
+                </div>
                 <div className="flex flex-col gap-2">
                   <span className="text-xs font-medium text-text-secondary">Destination</span>
-                  {destinations.data?.map((d) => (
+                  {targets.map((d) => (
                     <button
                       key={d.path}
+                      disabled={!d.writable}
                       onClick={() => {
                         setDestPath(d.path);
                         setDestTouched(true);
                       }}
-                      className={`flex items-center justify-between rounded-lg border p-2 text-left text-sm ${d.path === destPath ? "border-cyan-glow bg-cyan-glow/10" : "border-border-subtle"}`}
+                      className={`flex items-center justify-between gap-2 rounded-lg border p-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 ${d.path === destPath ? "border-cyan-glow bg-cyan-glow/10" : "border-border-subtle"}`}
                     >
-                      <span className="truncate">{d.label}</span>
-                      <span className="text-xs text-text-muted">
-                        {d.is_backup_target ? "Sauvegarde du projet" : d.kind === "external" ? "Externe" : "Interne"}
+                      <span className="min-w-0 truncate">{d.label}</span>
+                      <span className="shrink-0 text-xs text-text-muted">
+                        {!d.writable
+                          ? "Lecture seule"
+                          : `${d.is_backup_target ? "Sauvegarde du projet" : d.kind === "external" ? "Externe" : "Interne"} · ${formatBytes(d.free_bytes)} libres`}
                       </span>
                     </button>
                   ))}
-                  <Badge tone="default" className="w-fit">Documents et fichiers non-media inclus</Badge>
+                  <Badge tone="default" className="w-fit">Documents et fichiers non-média inclus</Badge>
                   {!linkedProject && (
                     <label className="flex items-center gap-2 text-xs text-text-secondary">
                       <input
@@ -407,17 +444,27 @@ export function CardLibrary() {
                         checked={remember}
                         onChange={(e) => setRemember(e.target.checked)}
                       />
-                      Lier ce support a ce projet (detection auto aux prochains branchements)
+                      Lier ce support à ce projet (détection auto aux prochains branchements)
                     </label>
                   )}
                 </div>
               </div>
+            )}
           </div>
         </div>
       )}
 
       {preview && (
-        <Lightbox item={preview} onClose={() => setPreview(null)} />
+        <Lightbox
+          item={preview}
+          onClose={() => setPreview(null)}
+          onPrev={preview.index ? () => showAt(preview.index! - 1) : undefined}
+          onNext={
+            preview.index !== undefined && preview.index < filteredMedia.length - 1
+              ? () => showAt(preview.index! + 1)
+              : undefined
+          }
+        />
       )}
     </div>
   );

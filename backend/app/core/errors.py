@@ -47,6 +47,10 @@ class ImportInProgressError(ConflictError):
     code = "IMPORT_IN_PROGRESS"
 
 
+class DestinationUnavailableError(ConflictError):
+    code = "DESTINATION_UNAVAILABLE"
+
+
 class ValidationFailedError(KMError):
     code = "VALIDATION_FAILED"
     status = 422
@@ -54,11 +58,6 @@ class ValidationFailedError(KMError):
 
 class CopyVerificationError(KMError):
     code = "COPY_HASH_MISMATCH"
-
-
-class CardEjectedDuringCopyError(KMError):
-    code = "CARD_EJECTED"
-    status = 409
 
 
 class DiskFullError(KMError):

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api.schemas import err, ok
-from app.db.models import CompressionJob
+from app.db.models import CompressionJob, IngestedFile
 from app.db.session import get_session
 from app.services.compression import compression_service
 
@@ -22,17 +22,25 @@ class EnqueueVideo(BaseModel):
 
 
 @router.get("/jobs")
-async def list_jobs(status: str | None = None, limit: int = 100) -> dict[str, Any]:
+async def list_jobs(status: str | None = None, limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
     async with get_session() as s:
-        stmt = select(CompressionJob).order_by(CompressionJob.created_at.desc()).limit(limit)
+        stmt = (
+            select(CompressionJob, IngestedFile.original_name)
+            .outerjoin(IngestedFile, IngestedFile.id == CompressionJob.source_file_id)
+            .order_by(CompressionJob.created_at.desc())
+            .limit(limit)
+        )
         if status:
             stmt = stmt.where(CompressionJob.status == status)
-        rows = (await s.execute(stmt)).scalars().all()
+        rows = (await s.execute(stmt)).all()
+        percent = compression_service.progress()
         return ok(
             [
                 {
                     "id": r.id,
                     "source_file_id": r.source_file_id,
+                    "source_name": name,
+                    "percent": percent.get(r.id),
                     "job_type": r.job_type,
                     "preset": r.preset,
                     "status": r.status,
@@ -41,7 +49,7 @@ async def list_jobs(status: str | None = None, limit: int = 100) -> dict[str, An
                     "size_after": r.size_after,
                     "error_message": r.error_message,
                 }
-                for r in rows
+                for r, name in rows
             ]
         )
 
@@ -53,6 +61,18 @@ async def enqueue_video(payload: EnqueueVideo) -> dict[str, Any]:
     except ValueError as exc:
         return err("CANNOT_COMPRESS", str(exc))
     return ok({"job_id": job_id})
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str) -> dict[str, Any]:
+    if not await compression_service.cancel(job_id):
+        return err("CANNOT_CANCEL", "ce job n'est plus en attente")
+    return ok({"cancelled": True})
+
+
+@router.get("/status")
+async def status() -> dict[str, Any]:
+    return ok({"paused": compression_service.paused})
 
 
 @router.post("/pause")

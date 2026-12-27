@@ -3,7 +3,7 @@
 
 Design notes:
 - Events are debounced 300ms to ignore flapping adapters. See ADR 003.
-- Ignore the boot volume, small volumes (< 100 MB), Time Machine snapshots, DMGs.
+- Ignore the boot volume, small volumes (< 100 MB) and Time Machine snapshots.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from typing import Any
 from app.core.logger import logger
 from app.services.events import bus
 
-IGNORED_VOLUME_NAMES = {"com.apple.TimeMachine", "macOS Install Data"}
 MIN_SIZE_BYTES = 100 * 1024 * 1024
 
 
@@ -28,7 +27,13 @@ class DiskWatcher:
         self._last_event_at: dict[str, float] = {}
 
     def snapshot(self) -> list[dict[str, Any]]:
-        return list(self._cards.values())
+        # Copies: callers decorate these dicts and must not write into the watcher's state.
+        return [dict(c) for c in self._cards.values()]
+
+    def find(self, volume_uuid: str) -> dict[str, Any] | None:
+        """The connected volume, or None if it is unplugged or not mounted."""
+        card = self._cards.get(volume_uuid)
+        return dict(card) if card and card.get("mount_point") else None
 
     async def start(self) -> None:
         if self._task is not None:

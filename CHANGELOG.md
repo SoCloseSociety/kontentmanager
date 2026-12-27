@@ -3,6 +3,32 @@
 Toutes les évolutions notables de ce projet sont documentées ici.
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [Non publié]
+
+### Ajouté
+
+- Import en arrière-plan : on peut changer de page, l'avancement et le résultat restent visibles.
+- Raison explicite quand un import s'arrête (support débranché, destination perdue, disque plein).
+- « Libérer le support » en deux temps : seuls les originaux dont la copie est revérifiée sont effacés.
+- Compression : progression, annulation, nom du fichier et message d'erreur, pause de la file.
+- Projets : archiver, réactiver, corbeille et restauration sont maintenant des actions distinctes.
+- Tri manuel accessible depuis la barre latérale ; librairie paginée avec recherche.
+- Tests frontend (vitest), tests API et tests des outils média.
+
+### Corrigé
+
+- Deux cartes importées en parallèle ne peuvent plus écraser un fichier de même nom.
+- Un fichier copié garde sa date ; un doublon effacé du disque est réimporté au lieu d'être ignoré.
+- La protection des codecs de tournage (ProRes, DNx) fonctionne réellement (lecture par ffprobe).
+- Les annexes (SRT, XML, LRV) suivent leur vidéo lors d'un déplacement entre projets.
+- Les sauvegardes de la base sont atomiques et ne bloquent plus le démarrage.
+- Le build macOS reconstruit toujours l'interface et ne dépend plus de `bundled_bins`.
+
+### Sécurité
+
+- Le serveur local refuse les requêtes venant d'autres pages web (Host et Origin vérifiés) ; CSP ajoutée.
+- Dépendances frontend mises à jour (Vite 7, Vitest 4) : 0 vulnérabilité connue.
+
 ## [0.1.0] - 2026-06-04
 
 Première version publique.

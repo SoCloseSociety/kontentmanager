@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download static macOS binaries for ffmpeg and exiftool into backend/bundled_bins/.
+# Download static macOS binaries for ffmpeg and ffprobe into backend/bundled_bins/.
 # Intentionally uses curl directly so the user sees exactly what is fetched. Nothing else in the app
 # goes to the network; see .claude/context/constraints.md.
 set -euo pipefail
@@ -9,17 +9,22 @@ BIN_DIR="$REPO_ROOT/backend/bundled_bins"
 mkdir -p "$BIN_DIR"
 
 FFMPEG_URL="${FFMPEG_URL:-https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip}"
+FFPROBE_URL="${FFPROBE_URL:-https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip}"
 EXIFTOOL_URL="${EXIFTOOL_URL:-https://exiftool.org/ExifTool-13.00.dmg}"
 
-echo ">> Fetching ffmpeg"
-echo "   (URL can be overridden via FFMPEG_URL env var)"
-curl -L --fail --progress-bar "$FFMPEG_URL" -o "$BIN_DIR/ffmpeg.zip"
+fetch() {
+  local name="$1" url="$2"
+  echo ">> Fetching $name from $url"
+  curl -L --fail --progress-bar "$url" -o "$BIN_DIR/$name.zip"
+  unzip -o "$BIN_DIR/$name.zip" -d "$BIN_DIR" >/dev/null
+  rm -f "$BIN_DIR/$name.zip"
+  chmod +x "$BIN_DIR/$name"
+  echo "   -> $BIN_DIR/$name"
+}
 
-cd "$BIN_DIR"
-unzip -o ffmpeg.zip >/dev/null
-rm -f ffmpeg.zip
-chmod +x ffmpeg
-echo "   -> $BIN_DIR/ffmpeg"
+# URLs can be overridden via the FFMPEG_URL / FFPROBE_URL env vars.
+fetch ffmpeg "$FFMPEG_URL"
+fetch ffprobe "$FFPROBE_URL"
 
 echo ">> exiftool"
 echo "   Manual step: download $EXIFTOOL_URL, mount the DMG,"

@@ -57,7 +57,7 @@ def resolve_within(mount_point: str, subpath: str) -> Path:
     root = Path(mount_point).resolve()
     target = (root / subpath).resolve() if subpath else root
     if target != root and root not in target.parents:
-        raise ValueError("path escapes volume")
+        raise ValueError("chemin hors du support")
     return target
 
 
@@ -69,7 +69,7 @@ def list_media(mount_point: str, subpath: str = "", recursive: bool = True, limi
     root = Path(mount_point).resolve()
     target = resolve_within(mount_point, subpath)
     if not target.is_dir():
-        raise ValueError("not a directory")
+        raise ValueError("ce n'est pas un dossier")
 
     entries: list[dict[str, object]] = []
     truncated = False
@@ -106,7 +106,7 @@ def list_dir(mount_point: str, subpath: str = "") -> dict[str, Any]:
     root = Path(mount_point).resolve()
     target = resolve_within(mount_point, subpath)
     if not target.is_dir():
-        raise ValueError("not a directory")
+        raise ValueError("ce n'est pas un dossier")
 
     entries: list[Entry] = []
     with os.scandir(target) as it:
@@ -117,7 +117,9 @@ def list_dir(mount_point: str, subpath: str = "") -> dict[str, Any]:
             try:
                 st = de.stat()
                 is_dir = de.is_dir()
-            except OSError:
+                rel_path = _rel(Path(de.path), root)
+            except (OSError, ValueError):
+                # ValueError: a symlink leading out of the volume. Hide it, not the whole folder.
                 continue
             ext = "" if is_dir else Path(name).suffix.lower()
             child_count: int | None = None
@@ -130,7 +132,7 @@ def list_dir(mount_point: str, subpath: str = "") -> dict[str, Any]:
             entries.append(
                 Entry(
                     name=name,
-                    rel_path=_rel(Path(de.path), root),
+                    rel_path=rel_path,
                     is_dir=is_dir,
                     size_bytes=0 if is_dir else st.st_size,
                     kind="folder" if is_dir else _kind_for(Path(de.path), ext),

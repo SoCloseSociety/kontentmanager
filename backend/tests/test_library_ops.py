@@ -90,3 +90,58 @@ async def test_reassign_to_same_project_is_skipped(tmp_path: Path) -> None:
     fid = await _make_file(root, "Sans client", "Only", "DSC2.JPG", "prj_only")
     result = await reassign_files([fid], "prj_only")
     assert result["skipped"] == 1 and result["moved"] == 0
+
+
+async def _two_projects() -> None:
+    await init_db()
+    async with get_session() as s:
+        s.add(Project(id="prj_src", name="Source", slug="source"))
+        s.add(Project(id="prj_dst", name="Dest", slug="dest"))
+        await s.commit()
+
+
+async def test_reassign_missing_file_fails_and_keeps_the_row(tmp_path: Path) -> None:
+    await _two_projects()
+    root = tmp_path / "lib"
+    gone = await _make_file(root, "Sans client", "Source", "GONE.JPG", "prj_src")
+    fine = await _make_file(root, "Sans client", "Source", "OK.JPG", "prj_src")
+    next(root.rglob("GONE.JPG")).unlink()
+    assert await reassign_files([gone, fine], "prj_dst") == {"moved": 1, "skipped": 0, "failed": 1}
+    async with get_session() as s:
+        row = await s.get(IngestedFile, gone)
+        assert row is not None and row.project_id == "prj_src" and "Source" in row.dest_path
+
+
+async def test_reassign_takes_sidecars_along(tmp_path: Path) -> None:
+    await _two_projects()
+    root = tmp_path / "lib"
+    clip = await _make_file(root, "Sans client", "Source", "C0002.MP4", "prj_src")
+    side = await _make_file(root, "Sans client", "Source", "C0002M01.XML", "prj_src")
+    other = await _make_file(root, "Sans client", "Source", "C0003M01.XML", "prj_src")
+    async with get_session() as s:
+        for fid in (side, other):
+            row = await s.get(IngestedFile, fid)
+            assert row is not None
+            row.file_category = "sidecar"
+        await s.commit()
+    assert await reassign_files([clip, side], "prj_dst") == {"moved": 2, "skipped": 0, "failed": 0}
+    names = {p.name for p in (root / "Sans client" / "Dest").rglob("*") if p.is_file()}
+    assert names == {"C0002.MP4", "C0002M01.XML"}
+
+
+async def test_reassign_undoes_the_move_when_the_database_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    await _two_projects()
+    root = tmp_path / "lib"
+    fid = await _make_file(root, "Sans client", "Source", "A.JPG", "prj_src")
+
+    async def locked(self: AsyncSession) -> None:
+        raise OperationalError("commit", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(AsyncSession, "commit", locked)
+    assert (await reassign_files([fid], "prj_dst"))["failed"] == 1
+    assert (root / "Sans client" / "Source" / "2025-11-03" / "Sony ZV-E10M2" / "A.JPG").exists()

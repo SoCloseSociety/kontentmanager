@@ -15,7 +15,7 @@ def test_is_available_returns_bool() -> None:
 async def test_upload_refused_when_disabled() -> None:
     # Default config has cloud_enabled False; uploading must be refused before any network/rclone use.
     assert config_mod.load().cloud_enabled is False
-    with pytest.raises(RuntimeError, match="disabled"):
+    with pytest.raises(RuntimeError, match="désactivé"):
         await cloud.upload_project("prj_whatever", "gdrive:")
 
 

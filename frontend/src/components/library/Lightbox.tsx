@@ -1,6 +1,8 @@
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { kindLabel } from "@/lib/format";
+
 type Item = { src: string; name: string; kind: string };
 
 type Props = {
@@ -32,16 +34,17 @@ export function Lightbox({ item, onClose, onPrev, onNext }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-bg-void/90 backdrop-blur-sm" onClick={onClose}>
-      <div className="flex items-center justify-between px-5 py-3">
+      <div className="flex items-center justify-between gap-3 px-5 py-3">
         <span className="truncate font-display text-sm font-semibold">{item.name}</span>
-        <button onClick={onClose} className="rounded-lg p-1 text-text-muted hover:bg-bg-surface">
+        <button onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-text-muted hover:bg-bg-surface">
           <X size={20} />
         </button>
       </div>
-      <div className="relative flex flex-1 items-center justify-center overflow-hidden p-4" onClick={(e) => e.stopPropagation()}>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4" onClick={(e) => e.stopPropagation()}>
         {onPrev && (
           <button
             onClick={onPrev}
+            aria-label="Précédent"
             className="absolute left-2 rounded-full bg-bg-surface/70 p-2 hover:bg-bg-surface"
           >
             <ChevronLeft size={22} />
@@ -49,7 +52,7 @@ export function Lightbox({ item, onClose, onPrev, onNext }: Props) {
         )}
         {failed ? (
           <div className="max-w-md p-8 text-center text-sm text-text-muted">
-            Apercu indisponible pour ce format ({item.kind}). Le fichier sera tout de meme importe
+            Aperçu indisponible pour ce format ({kindLabel(item.kind)}). Le fichier sera tout de même importé
             normalement.
           </div>
         ) : isVideo ? (
@@ -67,6 +70,7 @@ export function Lightbox({ item, onClose, onPrev, onNext }: Props) {
         {onNext && (
           <button
             onClick={onNext}
+            aria-label="Suivant"
             className="absolute right-2 rounded-full bg-bg-surface/70 p-2 hover:bg-bg-surface"
           >
             <ChevronRight size={22} />
