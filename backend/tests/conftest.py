@@ -19,6 +19,10 @@ def _isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # The engine caches the resolved db_path(); rebind it to the just-overridden HOME so test
     # writes land in the tmp dir instead of the real user database.
     db_session.reset_engine()
+    # A source checkout refreshes the repo's own .claude notes; tests must not rewrite them.
+    from app.services import memory
+
+    monkeypatch.setattr(memory, "PATTERNS_MD", tmp_path / "claude" / "user-patterns.md")
     yield
     db_session.reset_engine()
     for attr in ("home", "app_support", "logs_dir", "backups_dir", "thumbs_dir", "default_library_root"):

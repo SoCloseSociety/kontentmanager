@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import type { ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 
+import { ImportWatcher } from "./ImportWatcher";
 import { Sidebar } from "./Sidebar";
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -9,6 +10,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-bg-void">
       <Sidebar />
+      <ImportWatcher />
       <main className="relative flex-1 overflow-y-auto">
         <div
           className="pointer-events-none absolute inset-0 -z-0 opacity-40"

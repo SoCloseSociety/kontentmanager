@@ -177,3 +177,126 @@ async def test_concurrent_import_same_card_rejected(tmp_path: Path) -> None:
             await IngestOrchestrator().ingest(scan, pid, destination_root=tmp_path / "lib")
     finally:
         ingest_mod._cancellations.pop(scan.volume_uuid, None)
+
+
+async def _rows() -> list[IngestedFile]:
+    async with get_session() as s:
+        return list((await s.execute(select(IngestedFile))).scalars().all())
+
+
+async def _run(files: list[Path], root: Path, pid: str, lib: Path, volume: str = "VOL-TEST") -> dict:  # type: ignore[type-arg]
+    scan = ScanResult(volume_uuid=volume, root=root)
+    scan.files = [_scanned(f, root, formats.categorize(f.suffix) or "other") for f in files]
+    scan.total_bytes = sum(f.size_bytes for f in scan.files)
+    return await IngestOrchestrator().ingest(scan, pid, destination_root=lib)
+
+
+async def test_new_sibling_of_an_imported_file_is_not_skipped(tmp_path: Path) -> None:
+    """RAW imported alone, then the whole card: the JPEG of the same shot must still be copied."""
+    await init_db()
+    pid = await _make_project()
+    card = tmp_path / "card"
+    card.mkdir()
+    raw, jpg = card / "IMG_1.CR3", card / "IMG_1.JPG"
+    raw.write_bytes(b"raw" * 500)
+    jpg.write_bytes(b"jpg" * 500)
+    lib = tmp_path / "lib"
+    await _run([raw], card, pid, lib)
+    res = await _run([raw, jpg], card, pid, lib)
+    assert (res["persisted"], res["skipped_dupes"], res["failed"]) == (1, 1, 0)
+    assert len(list(lib.rglob("IMG_1.JPG"))) == 1
+
+
+async def test_vanished_library_file_can_be_imported_again(tmp_path: Path) -> None:
+    await init_db()
+    pid = await _make_project()
+    card = tmp_path / "card"
+    card.mkdir()
+    f = card / "A.jpg"
+    f.write_bytes(b"A" * 5000)
+    lib = tmp_path / "lib"
+    await _run([f], card, pid, lib)
+    [copy] = lib.rglob("A.jpg")
+    copy.unlink()
+    for target in (lib, tmp_path / "lib2"):  # same place, then somewhere else
+        res = await _run([f], card, pid, target)
+        assert res["persisted"] == 1
+        [row] = await _rows()
+        assert Path(row.dest_path).read_bytes() == f.read_bytes()
+        Path(row.dest_path).unlink()
+
+
+async def test_parallel_cards_with_same_names_never_overwrite(tmp_path: Path) -> None:
+    """Two cards from the same camera, same clip names, same folder, imported at the same time."""
+    import asyncio
+    import os
+
+    await init_db()
+    pid = await _make_project()
+    lib = tmp_path / "lib"
+    jobs = []
+    for c in ("a", "b"):
+        card = tmp_path / c
+        card.mkdir()
+        files = []
+        for i in range(8):
+            for ext in ("mp4", "srt"):
+                f = card / f"DJI_{i}.{ext}"
+                f.write_bytes(f"{c}{i}{ext}".encode() * 4000)
+                os.utime(f, (1_700_000_000, 1_700_000_000))
+                files.append(f)
+        jobs.append(_run(files, card, pid, lib, volume=f"VOL-{c}"))
+    results = await asyncio.gather(*jobs)
+    assert [r["persisted"] for r in results] == [16, 16]
+    contents = {p.read_bytes() for p in lib.rglob("*") if p.is_file()}
+    assert len(contents) == 32
+    for row in await _rows():
+        p = Path(row.dest_path)
+        head = p.read_bytes()[:2].decode()
+        assert p.stat().st_mtime == 1_700_000_000  # the shooting date survives the copy
+        # Clip and telemetry keep a matching name even when renamed for a collision.
+        twin = p.with_suffix(".srt" if p.suffix == ".mp4" else ".mp4")
+        assert twin.read_bytes()[:2].decode() == head
+
+
+async def test_card_pulled_mid_import_stops_with_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import shutil
+
+    from app.services import ingest as ingest_mod
+
+    await init_db()
+    pid = await _make_project()
+    card = tmp_path / "card"
+    card.mkdir()
+    files = []
+    for i in range(5):
+        f = card / f"IMG_{i}.jpg"
+        f.write_bytes(bytes([i]) * 4096)
+        files.append(f)
+    orig = ingest_mod.Copier.copy_group
+
+    async def patched(self: object, group: list) -> list:  # type: ignore[type-arg]
+        result = await orig(self, group)  # type: ignore[arg-type]
+        shutil.rmtree(card, ignore_errors=True)
+        return result
+
+    monkeypatch.setattr(ingest_mod.Copier, "copy_group", patched)
+    res = await _run(files, card, pid, tmp_path / "lib")
+    assert res["stopped_reason"] == "card_ejected"
+    assert (res["persisted"], res["failed"]) == (1, 4)
+    assert not list((tmp_path / "lib").rglob("*.kmtmp"))
+
+
+async def test_deleted_project_is_refused(tmp_path: Path) -> None:
+    from app.core.errors import ProjectNotFoundError
+    from app.services.project_manager import ProjectManager
+
+    await init_db()
+    pid = await _make_project()
+    await ProjectManager().soft_delete(pid)
+    card = tmp_path / "card"
+    card.mkdir()
+    f = card / "A.jpg"
+    f.write_bytes(b"A" * 2048)
+    with pytest.raises(ProjectNotFoundError):
+        await _run([f], card, pid, tmp_path / "lib")

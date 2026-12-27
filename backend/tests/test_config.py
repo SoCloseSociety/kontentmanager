@@ -22,3 +22,10 @@ def test_save_is_atomic_roundtrip() -> None:
     cfg.sound_enabled = False
     config_mod.save(cfg)
     assert config_mod.load().sound_enabled is False
+
+
+def test_unknown_log_level_does_not_reset_the_config() -> None:
+    """loguru raises on an unknown level at boot; the rest of the config must survive the repair."""
+    paths.config_path().write_text('{"library_root": "/keep/me", "log_level": "verbose"}', encoding="utf-8")
+    cfg = config_mod.load()
+    assert (cfg.log_level, cfg.library_root) == ("INFO", "/keep/me")

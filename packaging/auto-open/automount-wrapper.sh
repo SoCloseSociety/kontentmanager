@@ -14,6 +14,12 @@ for vol in /Volumes/*; do
   case "$name" in
     "Macintosh HD"|"com.apple."*|"Recovery"|"Preboot") continue ;;
   esac
+  # diskutil knows neither network shares nor a path that vanished: both are skipped here.
+  info="$(diskutil info "$vol" 2>/dev/null)" || continue
+  if grep -qE 'Protocol: +Disk Image|Device Location: +Internal' <<<"$info" &&
+    ! grep -qE 'Removable Media: +Removable|Protocol: +Secure Digital' <<<"$info"; then
+    continue
+  fi
   should_open=true
   break
 done

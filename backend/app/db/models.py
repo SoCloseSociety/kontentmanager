@@ -10,6 +10,8 @@ from datetime import date, datetime
 from sqlalchemy import Column, DateTime, Float, ForeignKey, Index, Integer, String, Table, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from app.utils.clock import utcnow
+
 
 class Base(DeclarativeBase):
     pass
@@ -20,7 +22,7 @@ class Client(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     slug: Mapped[str] = mapped_column(String, unique=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     projects: Mapped[list[Project]] = relationship(back_populates="client")
 
@@ -49,7 +51,7 @@ class Project(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     start_date: Mapped[date | None] = mapped_column(DateTime, nullable=True)
     compression_policy_id: Mapped[str | None] = mapped_column(ForeignKey("compression_policies.id"))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     client: Mapped[Client | None] = relationship(back_populates="projects")
@@ -63,7 +65,7 @@ class CardMapping(Base):
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), nullable=False)
     volume_name: Mapped[str | None] = mapped_column(String, nullable=True)
     device_model: Mapped[str | None] = mapped_column(String, nullable=True)
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -82,14 +84,14 @@ class ProjectBackupTarget(Base):
     volume_uuid: Mapped[str] = mapped_column(String, nullable=False, index=True)
     volume_label: Mapped[str | None] = mapped_column(String, nullable=True)
     subpath: Mapped[str] = mapped_column(String, default="KontentManager")
-    registered_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    registered_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ScanSession(Base):
     __tablename__ = "scan_sessions"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     volume_uuid: Mapped[str] = mapped_column(String, nullable=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     total_files: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -123,7 +125,7 @@ class IngestedFile(Base):
     is_compressed: Mapped[int] = mapped_column(Integer, default=0)
     compressed_from_id: Mapped[str | None] = mapped_column(ForeignKey("ingested_files.id"), nullable=True)
     protected: Mapped[int] = mapped_column(Integer, default=0)
-    ingested_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     project: Mapped[Project] = relationship(back_populates="files")
 
@@ -173,7 +175,7 @@ class CompressionJob(Base):
     duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     output_file_id: Mapped[str | None] = mapped_column(ForeignKey("ingested_files.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -185,7 +187,7 @@ class IngestLog(Base):
     file_id: Mapped[str | None] = mapped_column(String, nullable=True)
     level: Mapped[str | None] = mapped_column(String, nullable=True)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class UsagePattern(Base):
@@ -193,4 +195,4 @@ class UsagePattern(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     pattern_type: Mapped[str | None] = mapped_column(String, nullable=True)
     payload_json: Mapped[str | None] = mapped_column(Text, nullable=True)
-    observed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    observed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

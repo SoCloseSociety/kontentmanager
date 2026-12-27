@@ -8,18 +8,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from collections import Counter
-from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import func, select
 
 from app.db.models import IngestedFile, Project, UsagePattern
 from app.db.session import get_session
+from app.utils.clock import utcnow
 from app.utils.ids import new_id
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PATTERNS_MD = REPO_ROOT / ".claude" / "learning" / "user-patterns.md"
+
+
+_CURATED_HEADING = "## Observations qualitatives"
 
 
 async def record_ingestion(project_id: str, files_count: int, total_bytes: int) -> None:
@@ -27,7 +31,10 @@ async def record_ingestion(project_id: str, files_count: int, total_bytes: int) 
     async with get_session() as s:
         s.add(UsagePattern(id=new_id("usp_"), pattern_type="ingestion", payload_json=json.dumps(payload)))
         await s.commit()
-    await regenerate_markdown()
+    # The notes only exist in a source checkout. In a packaged .app the same relative path falls
+    # inside the bundle, and writing there breaks its code signature.
+    if not getattr(sys, "frozen", False) and PATTERNS_MD.parent.is_dir():
+        await regenerate_markdown()
 
 
 async def regenerate_markdown() -> None:
@@ -44,7 +51,7 @@ async def regenerate_markdown() -> None:
                 .group_by(IngestedFile.camera_model)
             )
         ).all()
-        cams: dict[str, int] = {row[0]: row[1] for row in top_cams_rows}
+        cams: dict[str, int] = {str(row[0]): row[1] for row in top_cams_rows}
         top_cams = Counter(cams).most_common(5)
         ingestions = (await s.execute(select(func.count()).select_from(UsagePattern).where(UsagePattern.pattern_type == "ingestion"))).scalar_one()
 
@@ -53,7 +60,7 @@ async def regenerate_markdown() -> None:
 Ce fichier est mis à jour automatiquement par le hook post-ingestion
 (`backend/app/services/memory.py`). Pas de télémétrie, pas de filename. Pure agrégation locale.
 
-Dernière regénération : {datetime.utcnow().isoformat(timespec='seconds')}Z
+Dernière regénération : {utcnow().isoformat(timespec='seconds')}Z
 
 ## Stats agrégées
 
@@ -83,12 +90,14 @@ Dernière regénération : {datetime.utcnow().isoformat(timespec='seconds')}Z
             text += f"- {model} : {count}\n"
     else:
         text += "_Aucune caméra identifiée pour l'instant._\n"
-    text += "\n## Observations qualitatives\n\n_Compléter manuellement au fil de l'usage._\n"
 
     def _write() -> None:
-        # The .claude/ tree only exists in the source checkout; in a packaged .app it is absent, so
-        # create the parent rather than crashing the (non-blocking) memory hook.
-        PATTERNS_MD.parent.mkdir(parents=True, exist_ok=True)
-        PATTERNS_MD.write_text(text, encoding="utf-8")
+        # The last section is hand-written: carry it over instead of resetting it on every import.
+        curated = f"{_CURATED_HEADING}\n\n_Compléter manuellement au fil de l'usage._\n"
+        if PATTERNS_MD.exists():
+            _, found, tail = PATTERNS_MD.read_text(encoding="utf-8").partition(_CURATED_HEADING)
+            if found:
+                curated = found + tail
+        PATTERNS_MD.write_text(f"{text}\n{curated}", encoding="utf-8")
 
     await asyncio.to_thread(_write)

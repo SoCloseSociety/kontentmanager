@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-"""Regenerate .claude/ seed content (idempotent check).
-
-Phase 0 delivers the seed directly in the repo. This script is the fallback used if
-someone deletes `.claude/` by accident or wants to verify seed integrity.
-
-It does NOT overwrite files that exist unless `--force` is passed. It only reports
-what would be regenerated.
-"""
+"""Check that every expected `.claude/` file is present. Read-only: restore from git if not."""
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -48,10 +40,6 @@ EXPECTED_FILES = [
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--force", action="store_true", help="(reserved) overwrite existing files")
-    args = parser.parse_args()
-
     missing: list[str] = []
     for rel in EXPECTED_FILES:
         if not (REPO / rel).exists():
@@ -64,10 +52,7 @@ def main() -> int:
     print("Missing files:")
     for rel in missing:
         print(f"  - {rel}")
-    if args.force:
-        print("--force not yet implemented. Restore manually from git history.")
-        return 2
-    print("\nRun with --force once regenerator is implemented. For now, restore from git.")
+    print("\nRestore them from git.")
     return 1
 
 

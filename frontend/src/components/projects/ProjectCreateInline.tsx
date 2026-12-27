@@ -32,23 +32,30 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
   const [color, setColor] = useState<string>(PALETTE[0]);
   const [description, setDescription] = useState("");
 
-  const canSubmit = name.trim().length > 0 && !createProject.isPending;
+  const canSubmit = name.trim().length > 0 && !createProject.isPending && !createClient.isPending;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
-    let effectiveClientId = clientId;
-    if (!effectiveClientId && newClientName.trim()) {
-      const c = await createClient.mutateAsync(newClientName.trim());
-      effectiveClientId = c.id;
+    try {
+      let effectiveClientId = clientId;
+      if (!effectiveClientId && newClientName.trim()) {
+        const c = await createClient.mutateAsync(newClientName.trim());
+        effectiveClientId = c.id;
+        // If the project then fails, a retry must reuse this client, not trip on its own duplicate.
+        setClientId(c.id);
+        setNewClientName("");
+      }
+      const created = await createProject.mutateAsync({
+        name: name.trim(),
+        client_id: effectiveClientId,
+        color_hex: color,
+        description: description.trim() || null,
+      });
+      onCreated?.(created.id);
+    } catch {
+      // Already reported by the global mutation toast; keep the form filled for a retry.
     }
-    const created = await createProject.mutateAsync({
-      name: name.trim(),
-      client_id: effectiveClientId,
-      color_hex: color,
-      description: description.trim() || null,
-    });
-    onCreated?.(created.id);
   };
 
   return (
@@ -58,16 +65,16 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
     >
       <div>
         <label className="mb-1 block text-xs font-medium text-text-secondary">Nom du projet</label>
-        <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Mariage Dupont, Clip ete..." />
+        <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Mariage Dupont, Clip été..." />
       </div>
 
       <div>
         <label className="mb-1 block text-xs font-medium text-text-secondary">Client</label>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={clientId ?? ""}
             onChange={(e) => setClientId(e.target.value || null)}
-            className="flex-1 rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-cyan-glow"
+            className="min-w-0 flex-1 basis-32 rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-cyan-glow"
           >
             <option value="">Aucun / nouveau</option>
             {clients.data?.map((c) => (
@@ -79,15 +86,16 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
           <Input
             placeholder="Ou nouveau client..."
             value={newClientName}
+            disabled={!!clientId}
             onChange={(e) => setNewClientName(e.target.value)}
-            className="flex-1"
+            className="min-w-0 flex-1 basis-32"
           />
         </div>
       </div>
 
       <div>
         <label className="mb-1 block text-xs font-medium text-text-secondary">Couleur d'accent</label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {PALETTE.map((c) => (
             <button
               key={c}
@@ -116,7 +124,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
 
       <div className="mt-2 flex items-center gap-2">
         <Button type="submit" disabled={!canSubmit}>
-          Créer et assigner
+          Créer le projet
         </Button>
         {onCancel && (
           <Button type="button" variant="ghost" onClick={onCancel}>

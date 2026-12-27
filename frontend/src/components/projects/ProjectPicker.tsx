@@ -21,22 +21,25 @@ export function ProjectPicker({ selectedId, onSelect }: Props) {
 
   const active = projects.filter((p) => p.status === "active");
   const archived = projects.filter((p) => p.status === "archived");
-  const recents = active.slice(0, 5);
+  // A shortcut only pays off once the list is long; below that it just shows every project twice.
+  const recents = active.length > 8 ? active.slice(0, 5) : [];
 
-  const renderItem = (p: Project) => (
+  const renderItem = (p: Project, group = "all") => (
     <Command.Item
       key={p.id}
-      value={`${p.name} ${clientMap.get(p.client_id ?? "")?.name ?? ""}`}
+      // Unique per row: cmdk highlights every item sharing a value, so homonyms would light up together.
+      value={`${group}-${p.id}`}
+      keywords={[p.name, clientMap.get(p.client_id ?? "")?.name ?? ""]}
       onSelect={() => onSelect(p.id)}
       className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm ${
         selectedId === p.id ? "bg-violet-core/20 text-violet-glow" : "text-text-secondary hover:bg-bg-surface"
       }`}
     >
       <span
-        className="inline-block h-2.5 w-2.5 rounded-full"
+        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
         style={{ backgroundColor: p.color_hex ?? "#8B5CF6" }}
       />
-      <span className="flex-1 truncate font-medium text-text-primary">{p.name}</span>
+      <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{p.name}</span>
       <span className="truncate text-xs text-text-muted">
         {clientMap.get(p.client_id ?? "")?.name ?? "·"}
       </span>
@@ -57,7 +60,7 @@ export function ProjectPicker({ selectedId, onSelect }: Props) {
 
   return (
     <div className="flex flex-col gap-2 rounded-2xl border border-border-subtle bg-bg-elevated/60 p-3 backdrop-blur-xl">
-      <Command className="flex flex-col gap-1" label="Project picker">
+      <Command className="flex flex-col gap-1" label="Choix du projet" filter={(_value, query, keywords) => ((keywords ?? []).join(" ").toLowerCase().includes(query.trim().toLowerCase()) ? 1 : 0)}>
         <Command.Input
           placeholder="Rechercher un projet..."
           className="w-full rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-cyan-glow"
@@ -65,17 +68,17 @@ export function ProjectPicker({ selectedId, onSelect }: Props) {
         <Command.List className="mt-2 max-h-72 overflow-y-auto">
           {recents.length > 0 && (
             <Command.Group heading="Récents" className="text-xs text-text-muted">
-              {recents.map(renderItem)}
+              {recents.map((p) => renderItem(p, "recent"))}
             </Command.Group>
           )}
           {active.length > 0 && (
             <Command.Group heading="Actifs" className="mt-2 text-xs text-text-muted">
-              {active.map(renderItem)}
+              {active.map((p) => renderItem(p))}
             </Command.Group>
           )}
           {archived.length > 0 && (
             <Command.Group heading="Archivés" className="mt-2 text-xs text-text-muted">
-              {archived.map(renderItem)}
+              {archived.map((p) => renderItem(p))}
             </Command.Group>
           )}
           <Command.Empty className="px-3 py-4 text-sm text-text-muted">

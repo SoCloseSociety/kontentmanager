@@ -12,11 +12,10 @@ export function Clients() {
   const createClient = useCreateClient();
   const [name, setName] = useState("");
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    await createClient.mutateAsync(name.trim());
-    setName("");
+    if (!name.trim() || createClient.isPending) return;
+    createClient.mutate(name.trim(), { onSuccess: () => setName("") });
   };
 
   return (
@@ -40,14 +39,14 @@ export function Clients() {
         <EmptyState
           icon={Boxes}
           title="Aucun client"
-          hint="Optionnel : cree un client pour regrouper plusieurs projets. Tes projets peuvent aussi exister sans client."
+          hint="Optionnel : crée un client pour regrouper plusieurs projets. Tes projets peuvent aussi exister sans client."
         />
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
           {clients.map((c) => (
             <Card key={c.id}>
-              <div className="font-display text-lg font-semibold">{c.name}</div>
-              <div className="font-mono text-xs text-text-muted">{c.slug}</div>
+              <div className="font-display text-lg font-semibold [overflow-wrap:anywhere]">{c.name}</div>
+              <div className="font-mono text-xs text-text-muted [overflow-wrap:anywhere]">{c.slug}</div>
             </Card>
           ))}
         </div>

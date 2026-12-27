@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
 from app.api.schemas import MappingCreate, err, ok
-from app.services import browser, formats
+from app.services import browser, formats, ingest
 from app.services.disk_watcher import disk_watcher
 from app.services.project_manager import ProjectManager
 from app.services.thumbnail import thumbnail_engine
@@ -51,6 +52,11 @@ async def list_mappings() -> dict[str, Any]:
 @router.post("/mappings")
 async def create_mapping(payload: MappingCreate) -> dict[str, Any]:
     svc = ProjectManager()
+    # Record which drive this is while it is plugged in, so the link stays readable afterwards.
+    card = disk_watcher.find(payload.volume_uuid)
+    if card is not None:
+        payload.volume_name = payload.volume_name or card.get("volume_name")
+        payload.device_model = payload.device_model or card.get("device_model")
     row = await svc.upsert_mapping(payload)
     return ok(_mapping_dict(row))
 
@@ -65,9 +71,9 @@ async def delete_mapping(volume_uuid: str) -> dict[str, Any]:
 @router.get("/{volume_uuid}/summary")
 async def summary(volume_uuid: str) -> dict[str, Any]:
     """Fast content summary of a connected support (counts only, no EXIF/detection)."""
-    card = next((c for c in disk_watcher.snapshot() if c.get("volume_uuid") == volume_uuid), None)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
+    card = disk_watcher.find(volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
 
     from app.services.scanner import Scanner
 
@@ -84,13 +90,16 @@ async def summary(volume_uuid: str) -> dict[str, Any]:
 @router.get("/{volume_uuid}/gallery")
 async def gallery(volume_uuid: str, path: str = "", recursive: bool = True) -> dict[str, Any]:
     """Flat list of viewable media on the card under a folder, for the pre-import gallery."""
-    card = next((c for c in disk_watcher.snapshot() if c.get("volume_uuid") == volume_uuid), None)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
+    card = disk_watcher.find(volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
     try:
-        return ok(browser.list_media(card["mount_point"], path, recursive=recursive))
+        # Off the event loop: walking a full card takes seconds and would freeze a running import.
+        return ok(await asyncio.to_thread(browser.list_media, card["mount_point"], path, recursive))
     except ValueError as exc:
         return err("INVALID_PATH", str(exc))
+    except OSError as exc:
+        return err("VOLUME_UNREADABLE", f"lecture impossible : {exc.strerror or exc}")
 
 
 @router.get("/{volume_uuid}/media", response_model=None)
@@ -98,15 +107,15 @@ async def media(volume_uuid: str, path: str) -> FileResponse | dict[str, Any]:
     """Stream a media file from the card so it can be viewed/played before import (Range supported)."""
     import mimetypes
 
-    card = next((c for c in disk_watcher.snapshot() if c.get("volume_uuid") == volume_uuid), None)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
+    card = disk_watcher.find(volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
     try:
         target = browser.resolve_within(card["mount_point"], path)
     except ValueError:
-        return err("INVALID_PATH", "path escapes volume")
+        return err("INVALID_PATH", "chemin hors du support")
     if not target.is_file():
-        return err("NOT_A_FILE", "not a file")
+        return err("NOT_A_FILE", "ce n'est pas un fichier")
     media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
     return FileResponse(target, media_type=media_type, filename=target.name)
 
@@ -114,29 +123,29 @@ async def media(volume_uuid: str, path: str) -> FileResponse | dict[str, Any]:
 @router.get("/{volume_uuid}/thumb", response_model=None)
 async def thumb(volume_uuid: str, path: str) -> FileResponse | dict[str, Any]:
     """Thumbnail for a media file still on the card, so the browser previews before import."""
-    card = next((c for c in disk_watcher.snapshot() if c.get("volume_uuid") == volume_uuid), None)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
+    card = disk_watcher.find(volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
     try:
         target = browser.resolve_within(card["mount_point"], path)
     except ValueError:
-        return err("INVALID_PATH", "path escapes volume")
+        return err("INVALID_PATH", "chemin hors du support")
     if not target.is_file():
-        return err("NOT_A_FILE", "not a file")
+        return err("NOT_A_FILE", "ce n'est pas un fichier")
     category = formats.categorize(target.suffix.lower())
     if category not in ("photo", "raw", "video", "audio"):
-        return err("NO_PREVIEW", "no preview for this type")
+        return err("NO_PREVIEW", "pas d'aperçu pour ce type")
     try:
         st = target.stat()
     except OSError:
-        return err("NOT_A_FILE", "cannot stat file")
+        return err("NOT_A_FILE", "fichier illisible")
     # Cache key is path + size + mtime so an edited file regenerates but a re-browse hits the cache.
     key = hashlib.sha1(f"{target}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()
     cached = thumbnail_engine.cached_path(key)
     if not cached.exists():
         generated = await thumbnail_engine.generate(target, key, category)
         if generated is None:
-            return err("THUMB_FAILED", "could not generate thumbnail")
+            return err("THUMB_FAILED", "vignette impossible à générer")
     return FileResponse(cached, media_type="image/png")
 
 
@@ -148,13 +157,15 @@ async def browse(volume_uuid: str, path: str = "") -> dict[str, Any]:
     same card before, so the user can skip re-importing it. The ingest pipeline also dedups by hash,
     so this flag is a visual aid layered on top of a hard guarantee.
     """
-    card = next((c for c in disk_watcher.snapshot() if c.get("volume_uuid") == volume_uuid), None)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
+    card = disk_watcher.find(volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
     try:
-        listing = browser.list_dir(card["mount_point"], path)
+        listing = await asyncio.to_thread(browser.list_dir, card["mount_point"], path)
     except ValueError as exc:
         return err("INVALID_PATH", str(exc))
+    except OSError as exc:
+        return err("VOLUME_UNREADABLE", f"lecture impossible : {exc.strerror or exc}")
 
     from sqlalchemy import select
 
@@ -179,11 +190,11 @@ async def browse(volume_uuid: str, path: str = "") -> dict[str, Any]:
 @router.post("/{volume_uuid}/eject")
 async def eject(volume_uuid: str) -> dict[str, Any]:
     """Safely unmount/eject a connected volume (diskutil eject). Does not erase anything."""
-    import asyncio
-
-    card = next((c for c in disk_watcher.snapshot() if c.get("volume_uuid") == volume_uuid), None)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
+    card = disk_watcher.find(volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
+    if ingest.is_volume_busy(volume_uuid, Path(card["mount_point"])):
+        return err("IMPORT_IN_PROGRESS", "un import utilise ce support : attends la fin ou annule-le")
     proc = await asyncio.create_subprocess_exec(
         "diskutil", "eject", card["mount_point"],
         stdout=asyncio.subprocess.PIPE,
@@ -191,7 +202,7 @@ async def eject(volume_uuid: str) -> dict[str, Any]:
     )
     _, stderr = await proc.communicate()
     if proc.returncode != 0:
-        return err("EJECT_FAILED", stderr.decode(errors="ignore")[:200] or "eject failed")
+        return err("EJECT_FAILED", stderr.decode(errors="ignore")[:200] or "éjection impossible")
     return ok({"ejected": True})
 
 

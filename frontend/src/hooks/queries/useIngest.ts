@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiFetch } from "@/lib/api";
-import type { Destination, IngestResult, ScanSummary } from "@/lib/api-types";
+import type { Destination, ImportRun, ScanSummary } from "@/lib/api-types";
 
 export function useDestinations(projectId?: string | null) {
   return useQuery({
@@ -26,17 +26,35 @@ export function useSetBackupTarget() {
   });
 }
 
-export function useScanCard() {
-  return useMutation({
-    mutationFn: (volume_uuid: string) =>
+/** Scan a card and score which project it belongs to (camera, dates, GPS). Costs a full card walk,
+ *  so it only runs when asked and stays cached while the card is plugged in. */
+export function useCardSuggestion(volumeUuid: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["card-suggestion", volumeUuid],
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: () =>
       apiFetch<ScanSummary>("/api/ingest/scan", {
         method: "POST",
-        body: JSON.stringify({ volume_uuid }),
+        body: JSON.stringify({ volume_uuid: volumeUuid }),
       }),
   });
 }
 
-export function useRunIngest() {
+const RUNS_KEY = ["import-runs"];
+
+/** Every import run of this session, newest first. Imports live on the backend, so any page can
+ *  attach to one: leaving the card page and coming back does not lose the progress. */
+export function useImportRuns() {
+  return useQuery({
+    queryKey: RUNS_KEY,
+    queryFn: () => apiFetch<ImportRun[]>("/api/ingest/runs"),
+    refetchInterval: (q) => (q.state.data?.some((r) => r.status === "running" || r.clear_status === "running") ? 600 : 5000),
+  });
+}
+
+export function useStartIngest() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: {
@@ -45,17 +63,10 @@ export function useRunIngest() {
       destination_root?: string | null;
       include_other?: boolean;
       subpaths?: string[];
-    }) =>
-      apiFetch<IngestResult>("/api/ingest/run", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }),
-    onSuccess: () => {
-      // Refresh every view that reflects ingested state, including the browser's already-imported
-      // flags and per-support summary, so the UI is consistent right after an import.
-      for (const key of ["library", "library-stats", "browse", "gallery", "card-summary", "destinations"]) {
-        qc.invalidateQueries({ queryKey: [key] });
-      }
+    }) => apiFetch<ImportRun>("/api/ingest/start", { method: "POST", body: JSON.stringify(payload) }),
+    onSuccess: (run) => {
+      qc.setQueryData<ImportRun[]>(RUNS_KEY, (old = []) => [run, ...old.filter((r) => r.id !== run.id)]);
+      return qc.invalidateQueries({ queryKey: RUNS_KEY });
     },
   });
 }
@@ -70,12 +81,12 @@ export function useCancelIngest() {
   });
 }
 
-export function useClearSource() {
+/** Delete from the card what a finished run copied. Runs in the background, like the import. */
+export function useClearImported() {
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: (items: Array<{ source: string; content_hash: string }>) =>
-      apiFetch<{ deleted: number; skipped: number; failed: number }>("/api/ingest/clear-source", {
-        method: "POST",
-        body: JSON.stringify({ items }),
-      }),
+    mutationFn: (runId: string) =>
+      apiFetch<ImportRun>(`/api/ingest/runs/${runId}/clear-source`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: RUNS_KEY }),
   });
 }

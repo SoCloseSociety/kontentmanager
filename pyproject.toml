@@ -42,7 +42,6 @@ dev = [
 
 [project.scripts]
 kontentmanager = "app.main:main"
-kmctx = "scripts.kmctx:main"
 
 [build-system]
 requires = ["hatchling"]

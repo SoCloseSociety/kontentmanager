@@ -21,7 +21,11 @@ _BASE = Path(getattr(sys, "_MEIPASS", REPO_ROOT))
 FRONTEND_DIST = _BASE / "frontend" / "dist"
 
 
-def _run_uvicorn(port: int, frontend_dist: Path | None) -> None:
+_STARTUP_TIMEOUT_SEC = 30.0
+_SHUTDOWN_TIMEOUT_SEC = 20.0
+
+
+def _start_server(port: int, frontend_dist: Path | None) -> tuple[uvicorn.Server, threading.Thread]:
     app = create_app(frontend_dist=frontend_dist)
     config = uvicorn.Config(
         app,
@@ -30,9 +34,23 @@ def _run_uvicorn(port: int, frontend_dist: Path | None) -> None:
         log_level="info",
         access_log=False,
         lifespan="on",
+        # The UI keeps a WebSocket open; without a limit the shutdown would wait for it forever.
+        timeout_graceful_shutdown=2,
     )
     server = uvicorn.Server(config)
-    server.run()
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def _wait_until_ready(server: uvicorn.Server, thread: threading.Thread) -> bool:
+    """Opening the window before the server listens shows a dead 'connection refused' page."""
+    deadline = time.monotonic() + _STARTUP_TIMEOUT_SEC
+    while time.monotonic() < deadline and thread.is_alive():
+        if server.started:
+            return True
+        time.sleep(0.05)
+    return bool(server.started)
 
 
 def main() -> None:
@@ -54,13 +72,16 @@ def main() -> None:
         # Fixed port so the Vite dev proxy (see frontend/vite.config.ts) has a stable target.
         port = int(os.environ.get("KM_DEV_PORT", "8770"))
         logger.info("Dev mode: Vite serves UI on 5173, backend on {}", port)
-        threading.Thread(target=_run_uvicorn, args=(port, None), daemon=True).start()
+        server, thread = _start_server(port, None)
     else:
         port = pick_free_port()
         target_url = f"http://127.0.0.1:{port}"
         frontend_dist = FRONTEND_DIST if FRONTEND_DIST.is_dir() else None
-        threading.Thread(target=_run_uvicorn, args=(port, frontend_dist), daemon=True).start()
-        time.sleep(0.4)
+        server, thread = _start_server(port, frontend_dist)
+
+    if not _wait_until_ready(server, thread):
+        logger.error("Backend did not start; see the log above.")
+        sys.exit(1)
 
     try:
         import webview
@@ -68,8 +89,8 @@ def main() -> None:
         logger.warning("pywebview not installed. Backend is up at {} but no window will open.", target_url)
         logger.warning("Install backend deps: uv pip install -e '.[dev]'")
         # Keep the process alive so the user can hit the API with curl during scaffolding.
-        while True:
-            time.sleep(60)
+        thread.join()
+        return
 
     logger.info("Opening window pointing at {}", target_url)
     webview.create_window(
@@ -81,6 +102,11 @@ def main() -> None:
         background_color="#050510",
     )
     webview.start()
+
+    # The server thread is a daemon: exiting now would skip its shutdown and orphan a running ffmpeg
+    # or leave a half-written copy. Let it stop its workers first.
+    server.should_exit = True
+    thread.join(timeout=_SHUTDOWN_TIMEOUT_SEC)
 
 
 if __name__ == "__main__":

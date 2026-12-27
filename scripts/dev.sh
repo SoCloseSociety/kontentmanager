@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Dev orchestrator: Vite on 5173, uvicorn on random loopback, pywebview points at Vite.
+# Dev orchestrator: Vite on 5173, uvicorn on KM_DEV_PORT (default 8770), pywebview points at Vite.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [ ! -d "$REPO_ROOT/.venv" ]; then
   echo ">> Creating venv (.venv)"
-  python3.12 -m venv "$REPO_ROOT/.venv"
+  "$(command -v python3.13 || command -v python3.12 || command -v python3)" -m venv "$REPO_ROOT/.venv"
 fi
 
 # shellcheck disable=SC1091
 source "$REPO_ROOT/.venv/bin/activate"
-pip install -q -e "$REPO_ROOT[dev]"
+python -m pip --version >/dev/null 2>&1 || python -m ensurepip >/dev/null
+python -m pip install -q -e "$REPO_ROOT[dev]"
 
 pushd "$REPO_ROOT/frontend" >/dev/null
 if [ ! -d node_modules ]; then

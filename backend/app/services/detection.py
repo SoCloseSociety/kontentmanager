@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +22,7 @@ from app.db.models import CardMapping, IngestedFile, Project
 from app.db.session import get_session
 from app.services.disk_watcher import disk_watcher
 from app.services.exif_reader import ExifData
+from app.utils.ids import slugify
 
 
 @dataclass(slots=True)
@@ -36,7 +38,14 @@ class CandidateSignal:
 class DetectionService:
     async def detect(self, volume_uuid: str, signal: CandidateSignal | None = None) -> DetectResult:
         async with get_session() as s:
-            existing = (await s.execute(select(CardMapping).where(CardMapping.volume_uuid == volume_uuid))).scalar_one_or_none()
+            # A card linked to a project now in the trash must not be routed there.
+            existing = (
+                await s.execute(
+                    select(CardMapping)
+                    .join(Project, Project.id == CardMapping.project_id)
+                    .where(CardMapping.volume_uuid == volume_uuid, Project.deleted_at.is_(None))
+                )
+            ).scalar_one_or_none()
             if existing is not None:
                 return DetectResult(level=1, score=100, project_id=existing.project_id, candidates=[])
 
@@ -61,7 +70,11 @@ class DetectionService:
 
     async def _score_all_projects(self, signal: CandidateSignal) -> list[dict[str, Any]]:
         async with get_session() as s:
-            projects = (await s.execute(select(Project).where(Project.status == "active"))).scalars().all()
+            projects = (
+                await s.execute(
+                    select(Project).where(Project.status == "active", Project.deleted_at.is_(None))
+                )
+            ).scalars().all()
             file_profiles = await self._project_profiles(s)
 
         results: list[dict[str, Any]] = []
@@ -75,7 +88,7 @@ class DetectionService:
             if signal.gps_points and profile.get("gps"):
                 if _any_near(signal.gps_points, profile["gps"], km=1.0):
                     score += 15
-            if signal.volume_name and p.slug and p.slug in signal.volume_name.lower():
+            if signal.volume_name and p.slug and p.slug in slugify(signal.volume_name):
                 score += 10
             if score > 0:
                 results.append({"project_id": p.id, "project_name": p.name, "score": score})
@@ -83,8 +96,19 @@ class DetectionService:
         return results
 
     async def _project_profiles(self, s: AsyncSession) -> dict[str, dict[str, Any]]:
-        profiles: dict[str, dict[str, Any]] = defaultdict(lambda: {"cameras": set(), "dates": set(), "gps": []})
-        rows = (await s.execute(select(IngestedFile))).scalars().all()
+        profiles: dict[str, dict[str, Any]] = defaultdict(lambda: {"cameras": set(), "dates": set(), "gps": set()})
+        # Only the scored columns: full rows drag every file's EXIF JSON into memory on each scan.
+        rows = (
+            await s.execute(
+                select(
+                    IngestedFile.project_id,
+                    IngestedFile.camera_model,
+                    IngestedFile.capture_date,
+                    IngestedFile.gps_lat,
+                    IngestedFile.gps_lng,
+                )
+            )
+        ).all()
         for r in rows:
             p = profiles[r.project_id]
             if r.camera_model:
@@ -92,7 +116,8 @@ class DetectionService:
             if r.capture_date:
                 p["dates"].add(r.capture_date.date().isoformat())
             if r.gps_lat is not None and r.gps_lng is not None:
-                p["gps"].append((r.gps_lat, r.gps_lng))
+                # ~100 m grid: a thousand photos of one venue count as a single point.
+                p["gps"].add((round(r.gps_lat, 3), round(r.gps_lng, 3)))
         return profiles
 
 
@@ -105,7 +130,7 @@ def _haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 6371.0 * 2 * math.asin(math.sqrt(h))
 
 
-def _any_near(src: list[tuple[float, float]], dst: list[tuple[float, float]], km: float) -> bool:
+def _any_near(src: Iterable[tuple[float, float]], dst: Iterable[tuple[float, float]], km: float) -> bool:
     for a in src:
         for b in dst:
             if _haversine_km(a, b) <= km:

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from app.api.schemas import ok
+from app.api.schemas import err, ok
+from app.core import binaries, paths
 from app.core import config as config_mod
-from app.core import paths
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -33,7 +35,22 @@ async def get_settings() -> dict[str, Any]:
 @router.patch("")
 async def update_settings(payload: SettingsUpdate) -> dict[str, Any]:
     current = config_mod.load()
-    merged = current.model_copy(update=payload.model_dump(exclude_none=True))
+    changes = payload.model_dump(exclude_none=True)
+    if "library_root" in changes:
+        root = Path(changes["library_root"]).expanduser()
+        if not root.is_absolute():
+            return err("INVALID_LIBRARY_ROOT", "chemin absolu attendu, par exemple /Users/toi/Movies/KontentManager")
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return err("INVALID_LIBRARY_ROOT", f"dossier impossible à créer : {exc.strerror or exc}")
+        if not os.access(root, os.W_OK):
+            return err("INVALID_LIBRARY_ROOT", "dossier non accessible en écriture")
+        changes["library_root"] = str(root)
+    if "log_level" in changes and changes["log_level"].upper() not in config_mod.LOG_LEVELS:
+        return err("INVALID_LOG_LEVEL", f"niveaux acceptés : {', '.join(config_mod.LOG_LEVELS)}")
+    # Validate rather than model_copy, which would store the values unchecked.
+    merged = config_mod.AppConfig.model_validate({**current.model_dump(), **changes})
     config_mod.save(merged)
     return ok(merged.model_dump())
 
@@ -52,7 +69,7 @@ async def privacy_report() -> dict[str, Any]:
                 "logs": str(paths.logs_dir()),
                 "library_root": config_mod.load().library_root,
             },
-            "bundled_binaries": ["ffmpeg", "exiftool"],
+            "tools": {name: binaries.find(name) for name in ("ffmpeg", "ffprobe", "exiftool", "rclone")},
             "telemetry": "none",
             "auto_update": "disabled by default",
         }

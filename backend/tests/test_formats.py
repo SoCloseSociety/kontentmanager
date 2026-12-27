@@ -42,7 +42,7 @@ def test_sony_clip_sidecar_groups_with_clip() -> None:
 def test_non_sony_stem_is_not_stripped() -> None:
     # A regular clip whose name merely contains an M-digits run must not be mangled.
     key = formats.sidecar_group_key(PurePath("DCIM/100GOPRO/GX010001.MP4"))
-    assert key == "DCIM/100GOPRO/GX010001"
+    assert key == "DCIM/100GOPRO/gopro_010001"
 
 
 def test_gear_extensions_recognized() -> None:
@@ -104,3 +104,28 @@ def test_recommended_compression_per_device() -> None:
     assert formats.recommended_compression(None, None, "insta360") == "aggressive"
     assert formats.recommended_compression("SONY", "ZV-E10M2", "sony_m4root") == "archive"
     assert formats.recommended_compression("Apple", "iPhone", "iphone") == "balanced"
+
+
+def test_codec_name_maps_container_fourcc() -> None:
+    for fourcc in ("apch", "apcn", "apco", "ap4h"):
+        assert formats.codec_name(fourcc) == "prores"
+    assert formats.codec_name("AVdn") == "dnxhd"
+    assert formats.codec_name("avc1") == "h264"
+    assert formats.codec_name("hvc1") == "hevc"
+    assert formats.codec_name(None) is None
+
+
+def test_gopro_proxy_groups_with_its_clip() -> None:
+    clip = formats.sidecar_group_key(PurePath("DCIM/100GOPRO/GX010001.MP4"))
+    assert formats.sidecar_group_key(PurePath("DCIM/100GOPRO/GL010001.LRV")) == clip
+    assert formats.sidecar_group_key(PurePath("DCIM/100GOPRO/GL010002.LRV")) != clip
+
+
+def test_rolled_over_dcf_folders_are_recognized() -> None:
+    assert formats.match_camera_structure(PurePath("/v/DCIM/137APPLE/IMG_1.HEIC")) == "iphone"
+    assert formats.match_camera_structure(PurePath("/v/DCIM/102CANON/IMG_1.CR3")) == "canon"
+    assert formats.match_camera_structure(PurePath("/v/DCIM/101GOPRO/GH010001.MP4")) == "gopro"
+
+
+def test_safe_component_fits_the_byte_limit() -> None:
+    assert len(formats.safe_component("\U0001f3ac" * 200).encode()) <= 240

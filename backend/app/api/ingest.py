@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app.api.schemas import err, ok
-from app.services import destinations
+from app.core import config as config_mod
+from app.services import destinations, import_runs
 from app.services.detection import DetectionService, build_signal_from_exif
 from app.services.disk_watcher import disk_watcher
 from app.services.exif_reader import read_many
 from app.services.ingest import IngestOrchestrator, request_cancel
-from app.services.scanner import Scanner, ScanResult
-from app.services.source_cleaner import clear_sources
+from app.services.project_manager import ProjectManager
+from app.services.scanner import ScannedFile, Scanner, ScanResult
+from app.services.source_cleaner import clear_sources, is_within
 
 router = APIRouter(prefix="/api/ingest", tags=["ingest"])
 
@@ -47,35 +49,14 @@ class ClearSourceRequest(BaseModel):
     items: list[ClearSourceItem]
 
 
-def _card_for(volume_uuid: str) -> dict[str, Any] | None:
-    return next((c for c in disk_watcher.snapshot() if c.get("volume_uuid") == volume_uuid), None)
-
-
 def _mounted_roots() -> list[Path]:
     return [Path(c["mount_point"]) for c in disk_watcher.snapshot() if c.get("mount_point")]
-
-
-def _within(path: Path, roots: list[Path]) -> bool:
-    try:
-        resolved = path.resolve()
-    except OSError:
-        return False
-    for root in roots:
-        try:
-            rr = root.resolve()
-        except OSError:
-            continue
-        if resolved == rr or rr in resolved.parents:
-            return True
-    return False
 
 
 @router.get("/destinations")
 async def list_destinations(project_id: str | None = None) -> dict[str, Any]:
     backup_uuid = None
     if project_id:
-        from app.services.project_manager import ProjectManager
-
         target = await ProjectManager().get_backup_target(project_id)
         backup_uuid = target.volume_uuid if target else None
     return ok(destinations.list_destinations(backup_volume_uuid=backup_uuid))
@@ -83,13 +64,15 @@ async def list_destinations(project_id: str | None = None) -> dict[str, Any]:
 
 @router.post("/scan")
 async def scan(req: ScanRequest) -> dict[str, Any]:
-    card = _card_for(req.volume_uuid)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
+    card = disk_watcher.find(req.volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
     scan_result = await Scanner().scan(
         Path(card["mount_point"]), req.volume_uuid, include_other=req.include_other
     )
-    exifs = await read_many([f.path for f in scan_result.files[:64]])
+    # Sample media across the whole card, not its first folder: a card often mixes several shoots.
+    media = [f.path for f in scan_result.files if f.category not in ("sidecar", "other")]
+    exifs = await read_many(media[:: max(1, len(media) // 64)][:64])
     signal = build_signal_from_exif(list(exifs.values()), card.get("volume_name"))
     detection = await DetectionService().detect(req.volume_uuid, signal)
     return ok(
@@ -102,46 +85,88 @@ async def scan(req: ScanRequest) -> dict[str, Any]:
     )
 
 
-@router.post("/run")
-async def run(req: IngestRequest) -> dict[str, Any]:
-    card = _card_for(req.volume_uuid)
-    if card is None or not card.get("mount_point"):
-        return err("CARD_NOT_FOUND", "card not connected")
-    scan_result = await Scanner().scan(
-        Path(card["mount_point"]), req.volume_uuid, include_other=req.include_other
-    )
+async def _prepare(req: IngestRequest) -> tuple[ScanResult, Path | None] | dict[str, Any]:
+    """Validate a request and scan the card. Returns the error envelope when it cannot run."""
+    card = disk_watcher.find(req.volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
+    mount = Path(card["mount_point"])
+    dest = Path(req.destination_root) if req.destination_root else None
+    if dest is not None:
+        # Reads are already containment-checked (browser.resolve_within); the write path must be too,
+        # so a forged/buggy destination cannot offload a card to an arbitrary location on disk.
+        allowed = [Path(config_mod.load().library_root), *_mounted_roots()]
+        if not is_within(dest, allowed):
+            return err("INVALID_DESTINATION", "destination hors de la bibliothèque et des volumes montés")
+    if is_within(dest or Path(config_mod.load().library_root), [mount]):
+        # A copy on the card itself protects nothing, and the next scan would pick it up again.
+        return err("INVALID_DESTINATION", "la destination est sur le support à importer : choisis un autre disque")
+    scan_result = await Scanner().scan(mount, req.volume_uuid, include_other=req.include_other)
     if req.subpaths is not None:
         scan_result = _restrict_to(scan_result, req.subpaths)
         # A selection that resolves to nothing is a user-facing mistake, not a silent 0-file success
         # (e.g. stale paths after the card changed, or only sidecars selected).
         if not scan_result.files:
-            return err("NO_FILES_SELECTED", "la selection ne correspond a aucun fichier importable")
-    dest = Path(req.destination_root) if req.destination_root else None
-    if dest is not None:
-        # Reads are already containment-checked (browser.resolve_within); the write path must be too,
-        # so a forged/buggy destination cannot offload a card to an arbitrary location on disk.
-        from app.core import config as config_mod
+            return err("NO_FILES_SELECTED", "la sélection ne correspond à aucun fichier importable")
+    return scan_result, dest
 
-        allowed = [Path(config_mod.load().library_root), *_mounted_roots()]
-        if not _within(dest, allowed):
-            return err("INVALID_DESTINATION", "destination hors de la bibliotheque et des volumes montes")
-    result = await IngestOrchestrator().ingest(scan_result, req.project_id, destination_root=dest)
+
+@router.post("/start")
+async def start(req: IngestRequest) -> dict[str, Any]:
+    """Launch an import in the background and return its run at once; follow it with GET /runs."""
+    prepared = await _prepare(req)
+    if isinstance(prepared, dict):
+        return prepared
+    if await ProjectManager().get(req.project_id) is None:
+        return err("PROJECT_NOT_FOUND", "projet introuvable")
+    run_ = import_runs.start(prepared[0], req.project_id, prepared[1])
+    return ok(run_.to_dict())
+
+
+@router.get("/runs")
+async def list_runs() -> dict[str, Any]:
+    return ok(import_runs.list_runs())
+
+
+@router.post("/runs/{run_id}/clear-source")
+async def clear_run_source(run_id: str) -> dict[str, Any]:
+    """Free the card from what this run imported. Each file is re-verified before deletion."""
+    return ok(import_runs.start_clear(run_id, _mounted_roots()).to_dict())
+
+
+@router.post("/run")
+async def run(req: IngestRequest) -> dict[str, Any]:
+    """Blocking variant for scripts. The UI uses /start, see import_runs."""
+    prepared = await _prepare(req)
+    if isinstance(prepared, dict):
+        return prepared
+    result = await IngestOrchestrator().ingest(prepared[0], req.project_id, destination_root=prepared[1])
     return ok(result)
 
 
 def _restrict_to(scan_result: ScanResult, subpaths: list[str]) -> ScanResult:
     """Keep only files under one of the selected volume-relative paths (folder prefix or exact file).
 
+    Sidecars of a selected clip come along even when not selected: the gallery does not show them,
+    so the user has no way to know an XML or SRT was left on the card.
+
     Both sides are NFC-normalised (the scanner already is) so accented names selected in the browser
     are not silently dropped on macOS, where the filesystem may expose them as NFD.
     """
     import unicodedata
 
-    wanted = [unicodedata.normalize("NFC", p.strip("/")) for p in subpaths if p.strip("/")]
+    wanted = {unicodedata.normalize("NFC", p.strip("/")) for p in subpaths if p.strip("/")}
+
+    def selected(f: ScannedFile) -> bool:
+        path = PurePosixPath(f.relative_path)
+        return f.relative_path in wanted or any(str(parent) in wanted for parent in path.parents)
+
+    chosen = {f.relative_path for f in scan_result.files if selected(f)}
+    groups = {f.group_key for f in scan_result.files if f.relative_path in chosen}
     kept = [
         f
         for f in scan_result.files
-        if any(f.relative_path == w or f.relative_path.startswith(w + "/") for w in wanted)
+        if f.relative_path in chosen or (f.category == "sidecar" and f.group_key in groups)
     ]
     scan_result.files = kept
     scan_result.total_bytes = sum(f.size_bytes for f in kept)

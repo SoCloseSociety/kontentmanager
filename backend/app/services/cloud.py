@@ -10,11 +10,11 @@ provider SDKs, no secrets in the app, no background sync.
 from __future__ import annotations
 
 import asyncio
-import shutil
 from pathlib import Path
 
 from sqlalchemy import select
 
+from app.core import binaries
 from app.core import config as config_mod
 from app.core.logger import logger
 from app.db.models import IngestedFile, Project
@@ -22,14 +22,9 @@ from app.db.session import get_session
 from app.services import formats
 from app.services.events import bus
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-_BUNDLED = REPO_ROOT / "backend" / "bundled_bins" / "rclone"
-
 
 def rclone_bin() -> str | None:
-    if _BUNDLED.exists():
-        return str(_BUNDLED)
-    return shutil.which("rclone")
+    return binaries.find("rclone")
 
 
 def is_available() -> bool:
@@ -59,17 +54,21 @@ async def upload_project(project_id: str, remote: str) -> dict[str, object]:
     the remote by date/device, deduping identical files.
     """
     if not config_mod.load().cloud_enabled:
-        raise RuntimeError("cloud upload is disabled")
+        raise RuntimeError("envoi cloud désactivé")
     binary = rclone_bin()
     if binary is None:
-        raise RuntimeError("rclone not available")
+        raise RuntimeError("rclone n'est pas installé")
     if not remote.endswith(":"):
         remote = remote + ":"
+    # Only a remote the user configured: the value lands on rclone's command line, where an inline
+    # definition or a leading dash would be interpreted.
+    if remote not in await list_remotes():
+        raise ValueError("compte cloud inconnu")
 
     async with get_session() as s:
         project = await s.get(Project, project_id)
         if project is None:
-            raise ValueError("project not found")
+            raise ValueError("projet introuvable")
         rows = (
             await s.execute(select(IngestedFile.dest_path).where(IngestedFile.project_id == project_id))
         ).all()

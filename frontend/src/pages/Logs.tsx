@@ -51,15 +51,15 @@ export function Logs() {
       <header>
         <h1 className="font-display text-2xl font-semibold">Logs</h1>
         <p className="text-sm text-text-secondary">
-          Événements temps réel émis par le backend local (fichier plus complet dans
-          <code className="ml-1 font-mono">~/Library/Logs/KontentManager/</code>).
+          Événements temps réel émis par le backend local (fichier plus complet dans{" "}
+            <code className="font-mono [overflow-wrap:anywhere]">~/Library/Logs/KontentManager/</code>).
         </p>
       </header>
       {events.length === 0 ? (
         <EmptyState
           icon={Radio}
-          title="En ecoute des evenements"
-          hint="Les actions du backend (detection, scan, import, compression) s'affichent ici en temps reel."
+          title="En écoute des événements"
+          hint="Les actions du backend (détection, scan, import, compression) s'affichent ici en temps réel."
         />
       ) : (
       <Card className="font-mono text-xs">
@@ -67,8 +67,8 @@ export function Logs() {
           {events.map((e) => (
             <div key={e.id} className="flex gap-2">
               <span className="text-text-muted">{e.at.slice(11, 19)}</span>
-              <span className="text-violet-glow">{e.type}</span>
-              <span className="text-text-secondary truncate">{JSON.stringify(e.payload)}</span>
+              <span className="shrink-0 text-violet-glow">{e.type}</span>
+              <span className="min-w-0 truncate text-text-secondary" title={JSON.stringify(e.payload)}>{JSON.stringify(e.payload)}</span>
             </div>
           ))}
         </div>

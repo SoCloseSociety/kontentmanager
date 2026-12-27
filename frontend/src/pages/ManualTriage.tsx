@@ -1,6 +1,7 @@
 import { Check, FolderInput, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { Thumb } from "@/components/library/Thumb";
 import { MediaPreview } from "@/components/library/MediaPreview";
 import { ProjectPicker } from "@/components/projects/ProjectPicker";
 import { Badge } from "@/components/ui/Badge";
@@ -8,6 +9,8 @@ import { Button } from "@/components/ui/Button";
 import { useLibraryFiles, useReassignFiles } from "@/hooks/queries/useLibrary";
 import { useProjects } from "@/hooks/queries/useProjects";
 import type { FileRow } from "@/lib/api-types";
+import { kindLabel } from "@/lib/format";
+import { toast } from "@/lib/toast";
 
 function groupKey(f: FileRow): string {
   const date = f.capture_date?.slice(0, 10) ?? f.ingested_at.slice(0, 10);
@@ -23,7 +26,7 @@ export function ManualTriage() {
   const [preview, setPreview] = useState<FileRow | null>(null);
   const [bigPreview, setBigPreview] = useState<FileRow | null>(null);
 
-  const { data: files = [] } = useLibraryFiles(sourceProjectId || undefined);
+  const { files, hasNextPage, fetchNextPage, isFetchingNextPage } = useLibraryFiles({ projectId: sourceProjectId });
   const reassign = useReassignFiles();
 
   const grouped = useMemo(() => {
@@ -38,10 +41,11 @@ export function ManualTriage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
         return;
       }
-      if (e.key === "a" && !e.metaKey) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "a") {
         setSelected(new Set(files.map((f) => f.id)));
       } else if (e.key === "i") {
         setSelected((prev) => {
@@ -79,13 +83,19 @@ export function ManualTriage() {
     if (!targetProjectId || selected.size === 0) return;
     reassign.mutate(
       { file_ids: [...selected], project_id: targetProjectId },
-      { onSuccess: () => setSelected(new Set()) },
+      {
+        onSuccess: (r) => {
+          setSelected(new Set());
+          if (r.failed > 0) toast.error(`${r.failed} fichier(s) non déplacés (absents du disque ou disque débranché)`);
+          else toast.success(`${r.moved} fichier(s) déplacés, annexes comprises`);
+        },
+      },
     );
   };
 
   return (
-    <div className="flex h-[calc(100vh-64px)] flex-col gap-4">
-      <header className="flex items-end justify-between gap-4">
+    <div className="flex flex-col gap-4 lg:h-[calc(100vh-64px)]">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-semibold">Tri manuel</h1>
           <p className="text-sm text-text-secondary">
@@ -98,7 +108,7 @@ export function ManualTriage() {
             setSourceProjectId(e.target.value);
             setSelected(new Set());
           }}
-          className="rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm"
+          className="min-w-0 max-w-full rounded-lg border border-border-default bg-bg-surface px-3 py-2 text-sm"
         >
           <option value="">Tous les fichiers</option>
           {projects.map((p) => (
@@ -107,7 +117,7 @@ export function ManualTriage() {
         </select>
       </header>
 
-      <div className="grid flex-1 grid-cols-[280px_1fr_380px] gap-4 overflow-hidden">
+      <div className="grid flex-1 gap-4 lg:grid-cols-[220px_minmax(0,1fr)_220px] lg:overflow-hidden xl:grid-cols-[280px_minmax(0,1fr)_320px]">
         <div className="overflow-y-auto">
           <div className="mb-2 text-xs font-medium uppercase tracking-wider text-text-muted">
             Projet de destination
@@ -118,7 +128,7 @@ export function ManualTriage() {
         <div className="overflow-y-auto rounded-2xl border border-border-subtle bg-bg-elevated/40 p-3">
           {files.length === 0 ? (
             <div className="flex h-full items-center justify-center text-center text-sm text-text-muted">
-              Aucun fichier ingere. Importe des rushes depuis un support (menu Supports), puis reviens ici pour les retrier.
+              Aucun fichier importé. Importe des rushes depuis un support (menu Supports), puis reviens ici pour les retrier.
             </div>
           ) : (
             grouped.map(([key, items]) => (
@@ -129,7 +139,7 @@ export function ManualTriage() {
                 >
                   {key} · {items.length} fichier{items.length > 1 ? "s" : ""}
                 </button>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">
                   {items.map((f) => (
                     <button
                       key={f.id}
@@ -143,13 +153,7 @@ export function ManualTriage() {
                           : "border-transparent hover:border-violet-core/40"
                       }`}
                     >
-                      <img
-                        src={`/api/thumbnails/${f.id}`}
-                        alt={f.original_name}
-                        loading="lazy"
-                        className="h-20 w-full bg-bg-surface object-cover"
-                        onError={(e) => ((e.currentTarget as HTMLImageElement).style.opacity = "0.2")}
-                      />
+                      <Thumb src={`/api/thumbnails/${f.id}`} name={f.original_name} kind={f.file_category} className="h-20" />
                       {selected.has(f.id) && (
                         <span className="absolute right-1 top-1 rounded-full bg-cyan-glow p-0.5 text-bg-void">
                           <Check size={12} />
@@ -164,20 +168,30 @@ export function ManualTriage() {
               </div>
             ))
           )}
+          {hasNextPage && (
+            <Button
+              variant="secondary"
+              className="w-full"
+              disabled={isFetchingNextPage}
+              onClick={() => fetchNextPage()}
+            >
+              Charger plus
+            </Button>
+          )}
         </div>
 
         <div className="overflow-y-auto rounded-2xl border border-border-subtle bg-bg-elevated/40 p-3">
           {preview ? (
             <div className="flex flex-col gap-3">
-              <img
+              <Thumb
                 src={`/api/thumbnails/${preview.id}`}
-                alt={preview.original_name}
-                className="h-44 w-full rounded-lg object-cover"
-                onError={(e) => ((e.currentTarget as HTMLImageElement).style.opacity = "0.2")}
+                name={preview.original_name}
+                kind={preview.file_category}
+                className="h-44"
               />
-              <div className="font-display text-sm font-semibold">{preview.original_name}</div>
+              <div className="font-display text-sm font-semibold [overflow-wrap:anywhere]">{preview.original_name}</div>
               <div className="flex flex-wrap gap-2 text-xs text-text-muted">
-                <Badge tone="cyan">{preview.file_category}</Badge>
+                <Badge tone="cyan">{kindLabel(preview.file_category)}</Badge>
                 {preview.camera_model && <span>{preview.camera_model}</span>}
                 {preview.capture_date && <span>{preview.capture_date.slice(0, 10)}</span>}
               </div>
@@ -191,15 +205,9 @@ export function ManualTriage() {
         </div>
       </div>
 
-      <footer className="flex items-center justify-between rounded-2xl border border-border-subtle bg-bg-elevated/70 px-4 py-3 backdrop-blur-xl">
+      <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-bg-elevated/70 px-4 py-3 backdrop-blur-xl">
         <div className="text-sm text-text-secondary">
           {selected.size} fichier{selected.size > 1 ? "s" : ""} sélectionné{selected.size > 1 ? "s" : ""}
-          {reassign.data && (
-            <span className="ml-3 text-text-muted">
-              Dernier déplacement : {reassign.data.moved} OK
-              {reassign.data.failed > 0 && `, ${reassign.data.failed} échecs`}
-            </span>
-          )}
         </div>
         <Button disabled={selected.size === 0 || !targetProjectId || reassign.isPending} onClick={doAssign}>
           {reassign.isPending ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}

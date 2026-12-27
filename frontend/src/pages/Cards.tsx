@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useCards, useDeleteMapping, useDetectCard, useEjectCard, useUpsertMapping } from "@/hooks/queries/useCards";
 import { useProjects } from "@/hooks/queries/useProjects";
+import { formatBytes } from "@/lib/format";
 import { toast } from "@/lib/toast";
 
 export function Cards() {
@@ -21,10 +22,12 @@ export function Cards() {
   const detect = useDetectCard(managingUuid);
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
-  const onAssign = async (projectId: string) => {
+  const onAssign = (projectId: string) => {
     if (!managingUuid) return;
-    await upsertMapping.mutateAsync({ volume_uuid: managingUuid, project_id: projectId });
-    toast.success("Support lie au projet");
+    upsertMapping.mutate(
+      { volume_uuid: managingUuid, project_id: projectId },
+      { onSuccess: () => toast.success("Support lié au projet") },
+    );
   };
 
   return (
@@ -32,15 +35,15 @@ export function Cards() {
       <header>
         <h1 className="font-display text-2xl font-semibold">Supports</h1>
         <p className="text-sm text-text-secondary">
-          Branche une carte, une cle USB ou un SSD. Ouvre-le pour parcourir, visionner et importer.
+          Branche une carte, une clé USB ou un SSD. Ouvre-le pour parcourir, visionner et importer.
         </p>
       </header>
 
       {cards.length === 0 ? (
         <EmptyState
           icon={HardDrive}
-          title="Aucun support connecte"
-          hint="Branche une carte SD, une cle USB ou un SSD. KontentManager le detecte automatiquement, meme deja inseree."
+          title="Aucun support connecté"
+          hint="Branche une carte SD, une clé USB ou un SSD. KontentManager le détecte automatiquement, même déjà insérée."
         />
       ) : (
         <div className="grid grid-cols-1 gap-3">
@@ -50,17 +53,17 @@ export function Cards() {
             return (
               <Card key={c.volume_uuid}>
                 <div className="flex flex-wrap items-center gap-4">
-                  <HardDrive size={22} className="text-cyan-glow" />
-                  <div className="min-w-0 flex-1">
-                    <div className="font-display text-lg font-semibold">{c.volume_name ?? "Volume"}</div>
+                  <HardDrive size={22} className="shrink-0 text-cyan-glow" />
+                  <div className="min-w-0 flex-1 basis-32">
+                    <div className="truncate font-display text-lg font-semibold">{c.volume_name ?? "Volume"}</div>
                     <div className="font-mono text-xs text-text-muted">
-                      {c.device_model ?? "support"} {c.size_bytes ? `- ${(c.size_bytes / 1e12).toFixed(2)} To` : ""}
+                      {c.device_model ?? "support"} · {formatBytes(c.size_bytes)}
                     </div>
                   </div>
                   {linked ? (
                     <Badge tone="violet"><Link2 size={12} /> {linked.name}</Badge>
                   ) : (
-                    <Badge tone="warning">Non assigne</Badge>
+                    <Badge tone="warning">Non assigné</Badge>
                   )}
                   <div className="flex flex-wrap justify-end gap-1">
                     <Link to={`/cards/${c.volume_uuid}`}>
@@ -69,19 +72,18 @@ export function Cards() {
                       </Button>
                     </Link>
                     <Button variant="ghost" onClick={() => setManagingUuid(isManaging ? null : c.volume_uuid)}>
-                      <Eye size={14} /> {isManaging ? "Fermer" : "Gerer"}
+                      <Eye size={14} /> {isManaging ? "Fermer" : "Gérer"}
                     </Button>
                     <Button
                       variant="ghost"
                       disabled={eject.isPending}
                       onClick={() =>
                         eject.mutate(c.volume_uuid, {
-                          onSuccess: () => toast.success(`${c.volume_name ?? "Support"} ejecte`),
-                          onError: () => toast.error("Ejection impossible (support occupe ?)"),
+                          onSuccess: () => toast.success(`${c.volume_name ?? "Support"} éjecté`),
                         })
                       }
                     >
-                      <ArrowUpFromLine size={14} /> Ejecter
+                      <ArrowUpFromLine size={14} /> Éjecter
                     </Button>
                   </div>
                 </div>
@@ -91,7 +93,7 @@ export function Cards() {
                     {detect.data && (
                       <Card className="bg-bg-surface/60">
                         <h3 className="font-display text-sm font-semibold text-violet-glow">
-                          Detection ({detect.data.level === 1 ? "carte liee" : detect.data.level === 2 ? "probabiliste" : "tri manuel"})
+                          Détection ({detect.data.level === 1 ? "carte liée" : detect.data.level === 2 ? "probabiliste" : "tri manuel"})
                         </h3>
                         <div className="mt-2 text-xs text-text-secondary">
                           Score : <span className="font-mono">{detect.data.score}</span>
@@ -108,7 +110,7 @@ export function Cards() {
                     )}
                     <div>
                       <div className="mb-1 text-xs font-medium text-text-secondary">
-                        Lier ce support a un projet (detection automatique aux prochains branchements)
+                        Lier ce support à un projet (détection automatique aux prochains branchements)
                       </div>
                       <ProjectPicker selectedId={c.mapped_project_id} onSelect={onAssign} />
                       {linked && (
@@ -118,7 +120,7 @@ export function Cards() {
                           disabled={deleteMapping.isPending}
                           onClick={() =>
                             deleteMapping.mutate(c.volume_uuid, {
-                              onSuccess: () => toast.info("Lien support -> projet retire"),
+                              onSuccess: () => toast.info("Lien support -> projet retiré"),
                             })
                           }
                         >

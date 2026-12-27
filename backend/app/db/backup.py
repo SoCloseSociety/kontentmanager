@@ -1,9 +1,10 @@
-"""Daily DB backup. Rotation 7 days. Uses the SQLite online backup API, no external dep."""
+"""Daily DB backup, last 7 kept. Uses the SQLite online backup API, no external dep."""
 
 from __future__ import annotations
 
+import os
 import sqlite3
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 from app.core import paths
@@ -20,26 +21,38 @@ def run_daily_backup() -> Path | None:
         return target
     # A plain file copy of a WAL database misses committed rows still living in the -wal file. The
     # online backup API produces one consistent file with the WAL content folded in.
-    src = sqlite3.connect(str(db))
+    # Written aside then renamed: an interrupted backup must not pass for today's good one.
+    tmp = target.with_suffix(".sqlite.tmp")
+    tmp.unlink(missing_ok=True)
     try:
-        dst = sqlite3.connect(str(target))
+        src = sqlite3.connect(str(db))
         try:
-            src.backup(dst)
+            dst = sqlite3.connect(str(tmp))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
         finally:
-            dst.close()
-    finally:
-        src.close()
+            src.close()
+        os.replace(tmp, target)
+    except (sqlite3.Error, OSError) as exc:
+        # A failed backup (full disk) is worth a loud log, not an app that refuses to start.
+        logger.error("DB backup failed: {}", exc)
+        tmp.unlink(missing_ok=True)
+        return None
     logger.info("DB backup written to {}", target)
     _rotate(keep=7)
     return target
 
 
 def _rotate(keep: int) -> None:
-    cutoff = date.today() - timedelta(days=keep)
+    # By count, not by age: after two weeks without opening the app, an age rule would delete every
+    # older backup and keep only the one just taken.
+    dated: list[tuple[date, Path]] = []
     for f in paths.backups_dir().glob("*.sqlite"):
         try:
-            d = date.fromisoformat(f.stem)
+            dated.append((date.fromisoformat(f.stem), f))
         except ValueError:
             continue
-        if d < cutoff:
-            f.unlink(missing_ok=True)
+    for _, f in sorted(dated, reverse=True)[keep:]:
+        f.unlink(missing_ok=True)

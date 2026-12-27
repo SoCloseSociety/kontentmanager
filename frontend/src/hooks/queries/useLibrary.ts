@@ -1,18 +1,38 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 
 import { apiFetch } from "@/lib/api";
-import type { FileRow } from "@/lib/api-types";
+import type { FileRow, LibraryStats } from "@/lib/api-types";
 
-export function useLibraryFiles(projectId?: string, category?: string) {
-  return useQuery({
-    queryKey: ["library", { projectId: projectId ?? "", category: category ?? "" }],
-    queryFn: () => {
-      const params = new URLSearchParams();
+const PAGE = 200;
+
+export type LibraryFilter = { projectId?: string; category?: string; search?: string };
+
+/** Paged library listing. Pages are flattened, so callers just read `files`. */
+export function useLibraryFiles({ projectId = "", category = "", search = "" }: LibraryFilter) {
+  const query = useInfiniteQuery({
+    queryKey: ["library", { projectId, category, search }],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: String(PAGE), offset: String(pageParam) });
       if (projectId) params.set("project_id", projectId);
       if (category) params.set("category", category);
-      params.set("limit", "500");
+      if (search) params.set("search", search);
       return apiFetch<FileRow[]>(`/api/library/files?${params.toString()}`);
     },
+    getNextPageParam: (last, pages) => (last.length === PAGE ? pages.length * PAGE : undefined),
+    // Keep the grid on screen while a new filter loads instead of flashing an empty state.
+    placeholderData: keepPreviousData,
+  });
+  const files = useMemo(() => query.data?.pages.flat() ?? [], [query.data]);
+  return { ...query, files };
+}
+
+export function useLibraryStats(projectId = "") {
+  return useQuery({
+    queryKey: ["library-stats", { projectId }],
+    queryFn: () =>
+      apiFetch<LibraryStats>(`/api/library/stats${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   });
 }
 

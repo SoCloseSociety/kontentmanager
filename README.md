@@ -25,7 +25,7 @@ cloud and without an account**: plug in a drive, browse its contents, choose wha
 which project / disk, and let the app copy with **hash verification** and automatic dedup.
 
 > Built for creators juggling multiple cameras and projects who want a fast, readable and safe
-> offload — entirely on their Mac.
+> offload -- entirely on their Mac.
 
 ## Download
 
@@ -41,7 +41,7 @@ The latest macOS app is on the
 
 ## Screenshots
 
-**Dashboard** — every connected drive and its contents at a glance:
+**Dashboard** -- every connected drive and its contents at a glance:
 
 ![Dashboard](docs/screenshots/02-dashboard.png)
 
@@ -51,15 +51,19 @@ The latest macOS app is on the
 
 ## Features
 
-- **Automatic drive detection** (DiskArbitration) — even a card already inserted at launch.
+- **Automatic drive detection** (DiskArbitration) -- even a card already inserted at launch.
 - **Browse hub** per drive: a **Gallery** view (thumbnails generated on the fly, before import) and a
   **Files** column view (folder/subfolder navigation, Finder-style).
-- **Preview before import**: photos, videos (playback + seek), audio — straight from the card.
+- **Preview before import**: photos, videos (playback + seek), audio -- straight from the card.
 - **Targeted or bulk import**: select individual files or whole folders; everything flows through a
   single import bar.
-- **Verified atomic copy**: write to `.kmtmp`, hash source/destination in parallel, double re-read,
-  atomic rename. Group rollback keeps a clip and its sidecars together.
-- **Hash-based deduplication** (never by filename) — already-imported files are flagged.
+- **Verified atomic copy**: write to `.kmtmp`, compare source and destination hashes, then atomic
+  rename. Group rollback keeps a clip and its sidecars together.
+- **Imports survive you leaving the page**: live progress, cancel at any time, and an explicit reason
+  when a run stops (drive unplugged, destination lost, disk full).
+- **Free the card safely**: after an import, originals are deleted only on a two-step confirmation,
+  and only those whose library copy is re-verified.
+- **Hash-based deduplication** (never by filename) -- already-imported files are flagged.
 - **Readable destination tree**: `Client / Project / YYYY-MM-DD / Device`, internal or external disk
   (exFAT-compatible).
 - **Per-project backup drive**: register a hard drive, recognized by UUID and auto-selected when you
@@ -67,7 +71,8 @@ The latest macOS app is on the
 - **Smart project detection** (card → project mapping, scoring on camera / dates / GPS).
 - **Hardware recognition**: Sony, Insta360 (`.insv`/`.insp`), DJI + `.SRT` telemetry, GoPro, iPhone,
   FPV.
-- **Opt-in H.265 compression** (non-destructive, thermal throttling) with per-device presets.
+- **Opt-in H.265 compression** (non-destructive, thermal throttling) with per-device presets,
+  progress and cancel. Shooting codecs (ProRes, DNx, BRAW, R3D) are refused.
 - **Manual triage**: physically reassign files from one project to another.
 - **Optional cloud** via [rclone](https://rclone.org) (Google Drive / Dropbox / MEGA), **off by
   default**: nothing leaves the machine without an explicit action.
@@ -80,7 +85,8 @@ KontentManager is **local-first** by design:
   you enable and trigger yourself.
 - No telemetry, no analytics, no third-party crash reporting.
 - No account, no authentication, no cloud dependency.
-- The local server binds strictly to `127.0.0.1` on a random port at startup.
+- The local server binds strictly to `127.0.0.1` on a random port at startup, and rejects requests
+  coming from other web pages open in your browser.
 - Your data stays in `~/Library/Application Support/KontentManager/` and your library.
 
 ## Stack
@@ -96,7 +102,7 @@ footprint.
 
 ## Getting started (development)
 
-Requirements: macOS, Python 3.12+ (3.13 supported), Node 18+, and `ffmpeg` + `exiftool`
+Requirements: macOS, Python 3.12+ (3.13 supported), Node 20.19+ or 22+, and `ffmpeg` + `exiftool`
 (`brew install ffmpeg exiftool`).
 
 ```bash
@@ -123,11 +129,12 @@ auto-open-on-plug LaunchAgent.
 .venv/bin/ruff check backend                  # lint
 .venv/bin/mypy backend/app                     # types (strict, 0 errors)
 cd frontend && npx tsc --noEmit                # frontend types
+npm test                                       # frontend unit tests (from frontend/)
 ```
 
 ## Contributing
 
-Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+Contributions are welcome -- see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License

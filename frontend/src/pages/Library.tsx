@@ -1,23 +1,20 @@
-import { useQuery } from "@tanstack/react-query";
 import { Images, Play } from "lucide-react";
 import { useState } from "react";
 
+import { Thumb } from "@/components/library/Thumb";
 import { MediaPreview } from "@/components/library/MediaPreview";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
+import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
+import { useLibraryFiles, useLibraryStats } from "@/hooks/queries/useLibrary";
 import { useProjects } from "@/hooks/queries/useProjects";
-import { apiFetch } from "@/lib/api";
-import type { FileRow, LibraryStats } from "@/lib/api-types";
+import { useDebounced } from "@/hooks/useDebounced";
+import type { FileRow } from "@/lib/api-types";
+import { formatBytes, kindLabel } from "@/lib/format";
 
 const CATEGORIES = ["video", "photo", "raw", "audio", "sidecar", "other"];
-
-function formatBytes(n: number): string {
-  if (n >= 1e12) return `${(n / 1e12).toFixed(1)} To`;
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} Go`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(0)} Mo`;
-  return `${(n / 1e3).toFixed(0)} Ko`;
-}
 
 export function Library() {
   const [projectId, setProjectId] = useState<string>("");
@@ -26,25 +23,13 @@ export function Library() {
   const [preview, setPreview] = useState<FileRow | null>(null);
   const { data: projects = [] } = useProjects(true);
 
-  const { data: files = [] } = useQuery({
-    queryKey: ["library", { projectId, category, search }],
-    queryFn: () => {
-      const params = new URLSearchParams();
-      if (projectId) params.set("project_id", projectId);
-      if (category) params.set("category", category);
-      if (search) params.set("search", search);
-      return apiFetch<FileRow[]>(`/api/library/files?${params.toString()}`);
-    },
+  const needle = useDebounced(search.trim());
+  const { files, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } = useLibraryFiles({
+    projectId,
+    category,
+    search: needle,
   });
-
-  const { data: stats } = useQuery({
-    queryKey: ["library-stats", { projectId }],
-    queryFn: () => {
-      const params = new URLSearchParams();
-      if (projectId) params.set("project_id", projectId);
-      return apiFetch<LibraryStats>(`/api/library/stats?${params.toString()}`);
-    },
-  });
+  const { data: stats } = useLibraryStats(projectId);
 
   return (
     <div className="flex flex-col gap-6">
@@ -76,7 +61,7 @@ export function Library() {
           <option value="">Tous types</option>
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>
-              {c}
+              {kindLabel(c)}
               {stats?.by_category[c] ? ` (${stats.by_category[c]})` : ""}
             </option>
           ))}
@@ -89,7 +74,9 @@ export function Library() {
         />
       </div>
 
-      {files.length === 0 ? (
+      {isPending ? (
+        <SkeletonGrid />
+      ) : files.length === 0 ? (
         <EmptyState
           icon={Images}
           title="Librairie vide pour ce filtre"
@@ -106,15 +93,7 @@ export function Library() {
                 className="group relative overflow-hidden rounded-2xl border border-border-subtle bg-bg-surface p-3 text-left transition-colors hover:border-cyan-glow/60"
               >
                 <div className="relative mb-2">
-                  <img
-                    src={`/api/thumbnails/${f.id}`}
-                    alt={f.original_name}
-                    className="h-32 w-full rounded-lg object-cover"
-                    loading="lazy"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.opacity = "0.2";
-                    }}
-                  />
+                  <Thumb src={`/api/thumbnails/${f.id}`} name={f.original_name} kind={f.file_category} />
                   {playable && (
                     <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
                       <Play size={28} className="text-white drop-shadow" />
@@ -123,8 +102,8 @@ export function Library() {
                 </div>
                 <div className="truncate text-xs text-text-primary">{f.original_name}</div>
                 <div className="mt-1 flex justify-between text-[10px] text-text-muted">
-                  <span className="font-mono">{f.file_category}</span>
-                  <span>{(f.size_bytes / (1024 * 1024)).toFixed(1)} MB</span>
+                  <span className="font-mono">{kindLabel(f.file_category)}</span>
+                  <span>{formatBytes(f.size_bytes)}</span>
                 </div>
                 {f.camera_model && (
                   <Badge tone="cyan" className="mt-1">{f.camera_model}</Badge>
@@ -132,6 +111,14 @@ export function Library() {
               </button>
             );
           })}
+        </div>
+      )}
+
+      {hasNextPage && (
+        <div className="flex justify-center">
+          <Button variant="secondary" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
+            Charger plus
+          </Button>
         </div>
       )}
 

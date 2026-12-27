@@ -1,4 +1,4 @@
-# Kit de communication — lancement open source
+# Kit de communication -- lancement open source
 
 Tous les textes ci-dessous sont prêts à publier. Aucune information personnelle. Remplacez
 `@soclosesociety` et le lien repo par les vôtres si besoin.
@@ -7,12 +7,12 @@ Tous les textes ci-dessous sont prêts à publier. Aucune information personnell
 
 ## Instagram (post / carrousel)
 
-**Visuel 1 (couverture)** — logo sonar sur fond `#050510`, titre :
-> KontentManager — l'ingestion de rushes, 100% local.
+**Visuel 1 (couverture)** -- logo sonar sur fond `#050510`, titre :
+> KontentManager -- l'ingestion de rushes, 100% local.
 
-**Visuel 2** — « Branche. Parcours. Importe. » (3 captures : détection, galerie, import)
+**Visuel 2** -- « Branche. Parcours. Importe. » (3 captures : détection, galerie, import)
 
-**Visuel 3** — « Zéro cloud. Zéro compte. Zéro télémétrie. »
+**Visuel 3** -- « Zéro cloud. Zéro compte. Zéro télémétrie. »
 
 **Légende :**
 
@@ -22,7 +22,7 @@ Tous les textes ci-dessous sont prêts à publier. Aucune information personnell
 > détection auto du support, aperçu des médias avant import, copie vérifiée par hash, dédup, et
 > rangement lisible par projet.
 >
-> ✅ 100% local — rien ne quitte votre machine
+> ✅ 100% local -- rien ne quitte votre machine
 > ✅ Copie atomique vérifiée (zéro fichier corrompu)
 > ✅ Sony · Insta360 · DJI · GoPro · iPhone · FPV
 > ✅ Disque de sauvegarde par projet
@@ -53,7 +53,7 @@ Tous les textes ci-dessous sont prêts à publier. Aucune information personnell
 > photo/vidéo/audio.
 >
 > Pensée local-first : aucune dépendance cloud, aucune télémétrie, aucun compte. Branchez un support,
-> parcourez son contenu, importez ce que vous voulez vers le bon projet — avec une copie atomique
+> parcourez son contenu, importez ce que vous voulez vers le bon projet -- avec une copie atomique
 > vérifiée par hash et une déduplication automatique.
 >
 > Stack : Python / FastAPI, React + TypeScript, pywebview, SQLite. Backend type-safe (mypy strict),

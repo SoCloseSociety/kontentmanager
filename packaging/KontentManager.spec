@@ -4,16 +4,18 @@
 #
 # Assumes:
 #   - frontend/dist exists (run `npm run build` first)
-#   - backend/bundled_bins/ffmpeg exists (run scripts/fetch_bins.sh)
-#   - backend/bundled_bins/exiftool/exiftool exists
+# Optional: backend/bundled_bins/ (scripts/fetch_bins.sh) for a build that runs on a Mac without
+# Homebrew. Without it the app uses the system ffmpeg / exiftool.
 #
 # Signs ad-hoc locally; not notarized.
 
 # pyinstaller reads this as Python. Do not import FastAPI here, only filesystem plumbing.
 
+import re
 from pathlib import Path
 
 REPO = Path(".").resolve()
+VERSION = re.search(r'^version = "(.+)"', (REPO / "pyproject.toml").read_text(), re.M).group(1)
 
 block_cipher = None
 
@@ -31,8 +33,10 @@ hidden = [
 
 datas = [
     (str(REPO / "frontend" / "dist"), "frontend/dist"),
-    (str(REPO / "backend" / "bundled_bins"), "backend/bundled_bins"),
 ]
+_bins = REPO / "backend" / "bundled_bins"
+if _bins.is_dir() and any(_bins.iterdir()):
+    datas.append((str(_bins), "backend/bundled_bins"))
 
 a = Analysis(
     [str(REPO / "backend" / "app" / "main.py")],
@@ -77,8 +81,8 @@ app = BUNDLE(
     icon=str(_icon) if _icon.exists() else None,
     bundle_identifier="com.soclose.kontentmanager",
     info_plist={
-        "CFBundleShortVersionString": "0.1.0",
-        "CFBundleVersion": "0.1.0",
+        "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": VERSION,
         "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.video",
         "LSMinimumSystemVersion": "13.0",
