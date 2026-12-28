@@ -9,8 +9,11 @@ from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 
 from app.api.schemas import MappingCreate, err, ok
+from app.db.models import IngestedFile
+from app.db.session import get_session
 from app.services import browser, formats, ingest
 from app.services.disk_watcher import disk_watcher
 from app.services.project_manager import ProjectManager
@@ -87,6 +90,20 @@ async def summary(volume_uuid: str) -> dict[str, Any]:
     )
 
 
+async def _flag_imported(volume_uuid: str, entries: list[dict[str, Any]]) -> None:
+    async with get_session() as s:
+        rows = (
+            await s.execute(
+                select(IngestedFile.original_name, IngestedFile.size_bytes).where(
+                    IngestedFile.source_volume_uuid == volume_uuid
+                )
+            )
+        ).all()
+    imported = {(name, size) for name, size in rows}
+    for entry in entries:
+        entry["already_imported"] = (entry["name"], entry["size_bytes"]) in imported
+
+
 @router.get("/{volume_uuid}/gallery")
 async def gallery(volume_uuid: str, path: str = "", recursive: bool = True) -> dict[str, Any]:
     """Flat list of viewable media on the card under a folder, for the pre-import gallery."""
@@ -95,11 +112,13 @@ async def gallery(volume_uuid: str, path: str = "", recursive: bool = True) -> d
         return err("CARD_NOT_FOUND", "support non connecté")
     try:
         # Off the event loop: walking a full card takes seconds and would freeze a running import.
-        return ok(await asyncio.to_thread(browser.list_media, card["mount_point"], path, recursive))
+        listing = await asyncio.to_thread(browser.list_media, card["mount_point"], path, recursive)
     except ValueError as exc:
         return err("INVALID_PATH", str(exc))
     except OSError as exc:
         return err("VOLUME_UNREADABLE", f"lecture impossible : {exc.strerror or exc}")
+    await _flag_imported(volume_uuid, listing["entries"])
+    return ok(listing)
 
 
 @router.get("/{volume_uuid}/media", response_model=None)
@@ -167,23 +186,8 @@ async def browse(volume_uuid: str, path: str = "") -> dict[str, Any]:
     except OSError as exc:
         return err("VOLUME_UNREADABLE", f"lecture impossible : {exc.strerror or exc}")
 
-    from sqlalchemy import select
-
-    from app.db.models import IngestedFile
-    from app.db.session import get_session
-
-    async with get_session() as s:
-        rows = (
-            await s.execute(
-                select(IngestedFile.original_name, IngestedFile.size_bytes).where(
-                    IngestedFile.source_volume_uuid == volume_uuid
-                )
-            )
-        ).all()
-    imported = {(name, size) for name, size in rows}
-    for entry in listing["entries"]:
-        if not entry["is_dir"]:
-            entry["already_imported"] = (entry["name"], entry["size_bytes"]) in imported
+    files = [e for e in listing["entries"] if not e["is_dir"]]
+    await _flag_imported(volume_uuid, files)
     return ok(listing)
 
 

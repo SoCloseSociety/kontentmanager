@@ -2,7 +2,8 @@ import { ArrowLeft, CloudUpload, FolderOpen, HardDrive, HardDriveDownload, Loade
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { FileTile, tileGrid } from "@/components/library/FileTile";
+import { FileTile } from "@/components/library/FileTile";
+import { tileGrid } from "@/components/library/MediaTile";
 import { MediaPreview } from "@/components/library/MediaPreview";
 import { ProjectCover } from "@/components/projects/ProjectCover";
 import { ProjectProtection } from "@/components/projects/ProjectProtection";

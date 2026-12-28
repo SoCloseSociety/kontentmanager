@@ -5,6 +5,8 @@ import type { BackupRun, Card, CheckRun, Destination, ImportRun, IngestResult } 
 import { formatBytes, formatDuration, plural } from "./format";
 import { summarizeRun } from "./import-summary";
 import { importSteps, nextTasks } from "./journey";
+import { dayKey, dayLabel, groupByDay, mixLabel } from "./media-groups";
+import { missingSpace, savePath, spaceWarning } from "./save-path";
 import { describeLastCheck, secondCopySettled, summarizeBackup, summarizeCheck, summarizeRepair } from "./protection-summary";
 
 function run(result: Partial<IngestResult> | null, extra: Partial<ImportRun> = {}): ImportRun {
@@ -186,5 +188,48 @@ describe("apiFetch", () => {
     await expect(apiFetch("/x")).rejects.toMatchObject({ code: "NETWORK_ERROR" });
     vi.stubGlobal("fetch", async () => Promise.reject(new TypeError("Load failed")));
     await expect(apiFetch("/x")).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+  });
+});
+
+describe("library days", () => {
+  const now = new Date(2026, 11, 27, 10);
+
+  it("names a day like a person would", () => {
+    expect(dayLabel("2026-12-27", now)).toBe("Aujourd'hui");
+    expect(dayLabel("2026-12-26", now)).toBe("Hier");
+    expect(dayLabel("2026-10-07", now)).toBe("Mercredi 7 octobre 2026");
+    expect(dayLabel(dayKey(new Date("nope")), now)).toBe("Date inconnue");
+  });
+
+  it("gathers files of a day with their size", () => {
+    const files = [{ d: "2026-10-08", size_bytes: 1 }, { d: "2026-10-07", size_bytes: 2 }, { d: "2026-10-08", size_bytes: 3 }];
+    expect(groupByDay(files, (f) => f.d, now).map((g) => [g.key, g.items.length, g.bytes])).toEqual([["2026-10-08", 2, 4], ["2026-10-07", 1, 2]]);
+  });
+
+  it("sums up a mix", () => {
+    expect(mixLabel({ video: 1, photo: 2, raw: 1, sidecar: 4 })).toBe("1 vidéo, 3 photos, 4 autres");
+  });
+});
+
+describe("where files are saved", () => {
+  const disk = (extra: Partial<Destination>): Destination => ({
+    path: "/m", label: "Mac", kind: "internal", free_bytes: 10e9, total_bytes: 900e9, writable: true,
+    volume_uuid: null, is_backup_target: false, has_library: false, ...extra,
+  });
+
+  it("lists the folders the import will create", () => {
+    expect(savePath({ client: null, project: null, days: [] }).every((p) => !p.known)).toBe(true);
+    expect(savePath({ client: null, project: "Clip", days: ["2026-10-08", "2026-10-07"] }).map((p) => p.label)).toEqual([
+      "Sans client", "Clip", "2026-10-07 … 2026-10-08", "Appareil",
+    ]);
+  });
+
+  it("warns before a copy that cannot fit, and points to a disk that can take it", () => {
+    const mac = disk({});
+    const ssd = disk({ path: "/s", label: "SSD", kind: "external", free_bytes: 2e12 });
+    expect(spaceWarning(mac, 5e9, [mac], "Ta sélection")).toBeNull();
+    expect(missingSpace(mac, 12e9)).toBe(2e9);
+    expect(spaceWarning(mac, 12e9, [mac], "Ta sélection")).toContain("Branche un disque");
+    expect(spaceWarning(mac, 12e9, [mac, ssd], "Ta sélection")).toContain("SSD");
   });
 });
