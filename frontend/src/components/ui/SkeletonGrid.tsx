@@ -1,4 +1,4 @@
-import { tileGrid } from "@/components/library/FileTile";
+import { tileGrid } from "@/components/library/MediaTile";
 
 /** Placeholder tiles while a grid loads, so "loading" never reads as "empty". */
 export function SkeletonGrid({ count = 12 }: { count?: number }) {

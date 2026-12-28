@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
@@ -14,9 +14,10 @@ from sqlalchemy import func, or_, select
 
 from app.api.ingest import backup_root_error
 from app.api.schemas import FileOut, err, ok
+from app.core import config as config_mod
 from app.db.models import FileCopy, IngestedFile
 from app.db.session import get_session
-from app.services import formats, integrity, manifest, second_copy
+from app.services import formats, integrity, library_places, manifest, second_copy
 from app.services.library_ops import reassign_files
 
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -29,6 +30,10 @@ class ReassignRequest(BaseModel):
 
 class RevealRequest(BaseModel):
     file_id: str
+
+
+class OpenFolderRequest(BaseModel):
+    path: str
 
 
 class BackupRequest(BaseModel):
@@ -49,6 +54,7 @@ async def list_files(
     project_id: str | None = None,
     category: str | None = None,
     search: str | None = None,
+    sort: Literal["import", "capture"] = "import",
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
@@ -67,7 +73,12 @@ async def list_files(
                 )
             )
         # id breaks ties so pages never overlap (a whole import can share the same second).
-        stmt = stmt.order_by(IngestedFile.ingested_at.desc(), IngestedFile.id.desc()).limit(limit).offset(offset)
+        when = (
+            func.coalesce(IngestedFile.capture_date, IngestedFile.ingested_at)
+            if sort == "capture"
+            else IngestedFile.ingested_at
+        )
+        stmt = stmt.order_by(when.desc(), IngestedFile.id.desc()).limit(limit).offset(offset)
         rows = (await s.execute(stmt)).scalars().all()
         out = []
         for r in rows:
@@ -92,6 +103,31 @@ async def stats(project_id: str | None = None) -> dict[str, Any]:
             cat_stmt = cat_stmt.where(IngestedFile.project_id == project_id)
         by_category = {k or "other": v for k, v in (await s.execute(cat_stmt)).all()}
     return ok({"count": count, "total_bytes": int(total), "by_category": by_category})
+
+
+async def _places() -> list[dict[str, object]]:
+    async with get_session() as s:
+        rows = (await s.execute(select(IngestedFile.dest_path, IngestedFile.size_bytes))).all()
+    root = Path(config_mod.load().library_root)
+    return await asyncio.to_thread(library_places.group_by_disk, [(p, n) for p, n in rows], root)
+
+
+@router.get("/places")
+async def places() -> dict[str, Any]:
+    """The folders holding the library, one per disk, so the user always knows where the files are."""
+    return ok({"library_root": config_mod.load().library_root, "places": await _places()})
+
+
+@router.post("/open-folder")
+async def open_folder(req: OpenFolderRequest) -> dict[str, Any]:
+    """Open a library folder in Finder. Only folders listed by GET /places, never an arbitrary path."""
+    known = {config_mod.load().library_root, *(str(p["path"]) for p in await _places())}
+    if req.path not in known:
+        return err("INVALID_PATH", "ce dossier ne fait pas partie de la bibliothèque")
+    if not Path(req.path).is_dir():
+        return err("FOLDER_MISSING", "dossier introuvable : rebranche le disque, ou fais un premier import")
+    await asyncio.create_subprocess_exec("open", req.path)
+    return ok({"opened": req.path})
 
 
 @router.post("/reveal")

@@ -68,7 +68,7 @@ function Object({ station, name, children }: { station: Station; name: string; c
   );
 }
 
-function SdCard({ state }: { state: Station["state"] }) {
+export function SdCard({ state }: { state: Station["state"] }) {
   const off = state === "off";
   return (
     <>
@@ -89,7 +89,7 @@ function SdCard({ state }: { state: Station["state"] }) {
   );
 }
 
-function Drive({ state, level, external = false }: { state: Station["state"]; level: number; external?: boolean }) {
+export function Drive({ state, level, external = false }: { state: Station["state"]; level: number; external?: boolean }) {
   const off = state === "off";
   const lit = Math.round((Math.min(100, Math.max(0, level)) / 100) * 10);
   return (

@@ -1,28 +1,35 @@
-import { ArrowLeft, ArrowUpFromLine, Check, FolderInput, HardDriveDownload, Images, Link2, Loader2, Play, Rows3, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowUpFromLine, Check, FolderInput, HardDriveDownload, Images, Link2, Rows3, Search, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { Thumb } from "@/components/library/Thumb";
 import { FilesView } from "@/components/cards/FilesView";
 import { DiskChoice } from "@/components/cards/DiskChoice";
 import { ImportResult } from "@/components/cards/ImportResult";
 import { ImportSteps } from "@/components/cards/ImportSteps";
+import { SavePath } from "@/components/cards/SavePath";
+import { SdCard } from "@/components/home/OffloadScene";
+import { DayHeading } from "@/components/library/DayHeading";
 import { Lightbox } from "@/components/library/Lightbox";
+import { MediaTile, tileGrid } from "@/components/library/MediaTile";
 import { ProjectPicker } from "@/components/projects/ProjectPicker";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { Input } from "@/components/ui/Input";
-import { PageHead } from "@/components/ui/PageHead";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
 import { useCardGallery, useCards, useCardSummary, useEjectCard, useUpsertMapping } from "@/hooks/queries/useCards";
 import { useCancelIngest, useCardSuggestion, useDestinations, useImportRuns, useStartIngest } from "@/hooks/queries/useIngest";
+import { useClients } from "@/hooks/queries/useClients";
 import { useProjects } from "@/hooks/queries/useProjects";
 import type { BrowseEntry, GalleryEntry } from "@/lib/api-types";
 import { formatBytes, kindLabel, plural } from "@/lib/format";
 import { summarizeRun } from "@/lib/import-summary";
 import { importSteps } from "@/lib/journey";
+import { dayKey, groupByDay, mixLabel } from "@/lib/media-groups";
+import { diskName, savePath, spaceWarning } from "@/lib/save-path";
 import { toast } from "@/lib/toast";
 
 const CATEGORIES = [
@@ -36,6 +43,8 @@ const CATEGORIES = [
 const inCategory = (e: GalleryEntry, category: string) =>
   !category || e.kind === category || (category === "photo" && e.kind === "raw");
 
+const shotDay = (e: GalleryEntry) => dayKey(new Date(e.mtime * 1000));
+
 type PreviewItem = { src: string; name: string; kind: string; index?: number };
 
 export function CardLibrary() {
@@ -47,6 +56,7 @@ export function CardLibrary() {
 function CardHub({ uuid }: { uuid: string }) {
   const { data: cards = [] } = useCards();
   const { data: projects = [] } = useProjects(true);
+  const { data: clients = [] } = useClients();
   const card = cards.find((c) => c.volume_uuid === uuid);
   const linkedProject = card?.mapped_project_id
     ? projects.find((p) => p.id === card.mapped_project_id)
@@ -59,6 +69,7 @@ function CardHub({ uuid }: { uuid: string }) {
   const [path, setPath] = useState("");
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
+  const [onlyNew, setOnlyNew] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Track which selected entries are folders (only the Files view can select those) so the import bar
   // can be honest: a folder expands to many files on the backend.
@@ -98,7 +109,7 @@ function CardHub({ uuid }: { uuid: string }) {
   useEffect(() => {
     setVisible(PAGE);
     setAnchor(null);
-  }, [category, search, uuid]);
+  }, [category, search, onlyNew, uuid]);
 
   // The card itself is not a destination: a copy next to the original protects nothing.
   const targets = useMemo(
@@ -132,13 +143,30 @@ function CardHub({ uuid }: { uuid: string }) {
     if (mine.remember) linkCard({ volume_uuid: uuid, project_id: mine.projectId });
   }, [run, uuid, linkCard]);
 
-  const allMedia = useMemo(() => gallery.data?.entries ?? [], [gallery.data]);
+  // Latest day first, and each day in the order it was shot.
+  const allMedia = useMemo(
+    () =>
+      (gallery.data?.entries ?? [])
+        .map((e) => ({ e, day: shotDay(e) }))
+        .sort((a, b) => b.day.localeCompare(a.day) || a.e.mtime - b.e.mtime || a.e.rel_path.localeCompare(b.e.rel_path))
+        .map(({ e }) => e),
+    [gallery.data],
+  );
+  const importedMedia = useMemo(() => allMedia.filter((e) => e.already_imported), [allMedia]);
   const filteredMedia = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allMedia.filter((e) => {
-      return inCategory(e, category) && (!q || e.name.toLowerCase().includes(q));
+      return inCategory(e, category) && !(onlyNew && e.already_imported) && (!q || e.name.toLowerCase().includes(q));
     });
-  }, [allMedia, category, search]);
+  }, [allMedia, category, search, onlyNew]);
+  const days = useMemo(() => {
+    let start = 0;
+    return groupByDay(filteredMedia, shotDay).map((g) => {
+      const day = { ...g, start };
+      start += g.items.length;
+      return day;
+    });
+  }, [filteredMedia]);
 
   const toggle = (rel: string) =>
     setSelected((prev) => {
@@ -168,6 +196,12 @@ function CardHub({ uuid }: { uuid: string }) {
     setSelected((prev) => {
       const next = new Set(prev);
       for (const e of filteredMedia) next.add(e.rel_path);
+      return next;
+    });
+  const toggleDay = (items: GalleryEntry[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const e of items) on ? next.add(e.rel_path) : next.delete(e.rel_path);
       return next;
     });
   // Files view toggle: mirror the dir-ness into selectedDirs so the count stays accurate.
@@ -203,6 +237,26 @@ function CardHub({ uuid }: { uuid: string }) {
     () => (wholeCard ? (summary?.total_bytes ?? 0) : allMedia.reduce((n, e) => (selected.has(e.rel_path) ? n + e.size_bytes : n), 0)),
     [wholeCard, summary, allMedia, selected],
   );
+  const chosen = useMemo(
+    () => (hasSelection && !wholeCard ? allMedia.filter((e) => selected.has(e.rel_path)) : allMedia),
+    [hasSelection, wholeCard, allMedia, selected],
+  );
+  // What was already imported is skipped by the copy, so it takes no room.
+  const alreadyIn = chosen.filter((e) => e.already_imported);
+  const alreadyBytes = alreadyIn.reduce((n, e) => n + e.size_bytes, 0);
+  const newBytes = Math.max(0, (hasSelection ? selectedBytes : (summary?.total_bytes ?? 0)) - alreadyBytes);
+  const disk = targets.find((d) => d.path === destPath);
+  const project = projects.find((p) => p.id === projectId);
+  const parts = useMemo(
+    () =>
+      savePath({
+        client: clients.find((c) => c.id === project?.client_id)?.name ?? null,
+        project: project?.name ?? null,
+        days: [...new Set(chosen.map(shotDay))],
+      }),
+    [clients, project, chosen],
+  );
+  const spaceProblem = spaceWarning(disk, newBytes, targets, hasSelection && !wholeCard ? "Ta sélection" : "Tout le support");
   const steps = importSteps(run, { chosen: hasSelection, ready: hasSelection && !!projectId && !!destPath });
   const launch = () => {
     if (!projectId || !destPath || !hasSelection || backupLost) return;
@@ -244,33 +298,57 @@ function CardHub({ uuid }: { uuid: string }) {
         <ArrowLeft size={14} /> Supports
       </Link>
 
-      <PageHead
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            {card?.volume_name ?? "Support"}
-            {linkedProject && (
-              <Badge tone="accent"><Link2 size={12} /> {linkedProject.name}</Badge>
+      <section className="vitrine overflow-hidden rounded-[14px] border border-border-subtle">
+        <div className="grid gap-x-10 gap-y-6 p-4 sm:p-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+              <svg viewBox="30 4 80 102" className="h-20 w-16 shrink-0 sm:h-24 sm:w-20" fill="none" aria-hidden>
+                <SdCard state={card ? "on" : "off"} />
+              </svg>
+              <div className="min-w-0 flex-1 basis-40">
+                <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{card?.volume_name ?? "Support"}</h1>
+                {summary && (
+                  <p className="text-sm text-text-secondary">
+                    {plural(summary.total_files, "fichier")} · {formatBytes(summary.total_bytes)}
+                    <span className="block">{mixLabel(summary.by_category)}</span>
+                  </p>
+                )}
+                {linkedProject && (
+                  <Badge tone="accent" className="mt-2"><Link2 size={12} /> <span className="min-w-0 truncate">{linkedProject.name}</span></Badge>
+                )}
+              </div>
+            </div>
+            <div className="mt-auto flex flex-wrap items-center gap-2">
+              <Button variant={hasSelection || run ? "secondary" : "primary"} disabled={!card || importing} onClick={() => setWholeCard(true)}>
+                <HardDriveDownload size={15} /> Tout importer
+              </Button>
+              <Button variant="secondary" disabled={!card || eject.isPending || importing} onClick={() => eject.mutate(uuid, { onSuccess: () => toast.success("Support éjecté") })}>
+                <ArrowUpFromLine size={15} /> Éjecter
+              </Button>
+            </div>
+          </div>
+          <div className="flex min-w-0 flex-col gap-3">
+            <div>
+              <h2 className="font-semibold">Où iront tes fichiers</h2>
+              <p className="text-sm text-text-secondary">
+                {running
+                  ? "Copie en cours, chaque fichier est vérifié."
+                  : importedMedia.length > 0
+                    ? `${importedMedia.length} sur ${plural(allMedia.length, "média")} déjà dans ta librairie. Le reste est seulement sur ce support.`
+                    : "Pour l'instant ils sont seulement sur ce support. Rien n'est copié avant que tu cliques sur Importer."}
+              </p>
+            </div>
+            {destinations.isPending ? (
+              <div className="h-24 animate-pulse rounded-[10px] bg-bg-surface" />
+            ) : (
+              <SavePath disk={disk} parts={parts} adding={hasSelection ? newBytes : 0} warning={running ? null : spaceProblem} />
             )}
-          </span>
-        }
-        action={
-          <>
-            <Button variant={hasSelection || run ? "secondary" : "primary"} disabled={!card || importing} onClick={() => setWholeCard(true)}>
-              <HardDriveDownload size={15} /> Tout le support
-            </Button>
-            <Button variant="secondary" disabled={eject.isPending || importing} onClick={() => eject.mutate(uuid, { onSuccess: () => toast.success("Support éjecté") })}>
-              <ArrowUpFromLine size={15} /> Éjecter
-            </Button>
-          </>
-        }
-      >
-        {summary ? `${plural(summary.total_files, "fichier")} · ${formatBytes(summary.total_bytes)}. ` : ""}
-        Prends tout, ou choisis dans la galerie.
-      </PageHead>
-
-      <Card>
-        <ImportSteps steps={steps} />
-      </Card>
+          </div>
+        </div>
+        <div className="border-t border-border-subtle bg-bg-deep/80 px-4 py-3 sm:px-6">
+          <ImportSteps steps={steps} />
+        </div>
+      </section>
 
       {run && !running && run.id !== dismissedRun && (
         <ImportResult key={run.id} run={run} onDismiss={() => setDismissedRun(run.id)} />
@@ -288,11 +366,16 @@ function CardHub({ uuid }: { uuid: string }) {
                 </Chip>
               ) : null;
             })}
-            <label className="relative min-w-40 flex-1">
+            {importedMedia.length > 0 && (
+              <Chip on={onlyNew} onClick={() => setOnlyNew(!onlyNew)}>
+                Pas encore importés <span className="font-mono text-text-secondary">{allMedia.length - importedMedia.length}</span>
+              </Chip>
+            )}
+            <label className="relative min-w-40 flex-1 basis-52">
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-              <Input placeholder="Rechercher par nom" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
+              <Input placeholder="Rechercher par nom" aria-label="Rechercher par nom" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
             </label>
-            {filteredMedia.length > 0 && (
+            {filteredMedia.length > 0 && !wholeCard && (
               <Button variant="ghost" onClick={selectAllGallery}>
                 <Check size={15} /> Tout sélectionner ({filteredMedia.length})
               </Button>
@@ -301,55 +384,63 @@ function CardHub({ uuid }: { uuid: string }) {
           {gallery.data?.truncated && (
             <Card className="border-warning/40 text-sm text-warning">
               Galerie limitée aux 2000 premiers médias : "Tout sélectionner" ne couvre que ce qui est
-              affiché. Pour tout importer, utilise "Tout le support".
+              affiché. Pour tout prendre, utilise "Tout importer".
             </Card>
           )}
 
           {gallery.isPending ? (
-            <Card className="flex items-center gap-2 text-sm text-text-muted">
-              <Loader2 size={16} className="animate-spin" /> Analyse des médias du support...
-            </Card>
+            <SkeletonGrid />
           ) : gallery.isError ? (
             <Card className="text-sm text-warning">{gallery.error.message}</Card>
           ) : filteredMedia.length === 0 ? (
-            <Card className="text-sm text-text-muted">Aucun média pour ce filtre.</Card>
+            allMedia.length === 0 ? (
+              <EmptyState icon={Images} title="Aucune photo ni vidéo" hint="Passe en vue Fichiers pour voir tout ce que contient ce support." />
+            ) : (
+              <EmptyState
+                icon={Images}
+                title={onlyNew && !search && !category ? "Tout est déjà importé" : "Rien ne correspond"}
+                action={
+                  <Button variant="secondary" onClick={() => { setCategory(""); setSearch(""); setOnlyNew(false); }}>
+                    Effacer les filtres
+                  </Button>
+                }
+              />
+            )
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-              {filteredMedia.slice(0, visible).map((e: GalleryEntry, idx: number) => {
-                const sel = selected.has(e.rel_path);
+            days
+              .filter((g) => g.start < visible)
+              .map((g) => {
+                const all = g.items.every((e) => selected.has(e.rel_path));
                 return (
-                  <div
-                    key={e.rel_path}
-                    className={`group relative overflow-hidden rounded-[14px] border bg-bg-surface p-2 ${sel ? "border-accent" : "border-border-subtle"}`}
-                  >
-                    <button
-                      onClick={(ev) => onGalleryToggle(idx, ev.shiftKey)}
-                      className="absolute left-3 top-3 z-10 rounded bg-bg-void/70 p-0.5"
-                      aria-pressed={sel}
-                      aria-label={sel ? `Désélectionner ${e.name}` : `Sélectionner ${e.name}`}
-                      title="Sélectionner (Maj+clic pour une plage)"
-                    >
-                      <Check size={13} className={sel ? "text-accent" : "text-text-muted"} />
-                    </button>
-                    <button onClick={() => showAt(idx)} className="w-full text-left">
-                      <div className="relative">
-                        <Thumb src={thumb(e.rel_path)} name={e.name} kind={e.kind} />
-                        {(e.kind === "video" || e.kind === "audio") && (
-                          <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
-                            <Play size={24} className="text-text-primary drop-shadow" />
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-text-primary">{e.name}</div>
-                      <div className="flex justify-between text-xs text-text-muted">
-                        <span>{kindLabel(e.kind)}</span>
-                        <span>{formatBytes(e.size_bytes)}</span>
-                      </div>
-                    </button>
-                  </div>
+                  <section key={g.key} className="flex flex-col gap-2">
+                    <DayHeading
+                      label={g.label}
+                      count={g.items.length}
+                      bytes={g.bytes}
+                      action={
+                        !wholeCard && <Button variant="ghost" onClick={() => toggleDay(g.items, !all)}>
+                          <Check size={15} /> {all ? "Retirer ce jour" : "Prendre ce jour"}
+                        </Button>
+                      }
+                    />
+                    <div className={tileGrid}>
+                      {g.items.slice(0, visible - g.start).map((e, i) => (
+                        <MediaTile
+                          key={e.rel_path}
+                          src={thumb(e.rel_path)}
+                          name={e.name}
+                          kind={e.kind}
+                          meta={`${kindLabel(e.kind)} · ${formatBytes(e.size_bytes)}`}
+                          imported={e.already_imported}
+                          selected={wholeCard || selected.has(e.rel_path)}
+                          onToggle={wholeCard ? undefined : (range) => onGalleryToggle(g.start + i, range)}
+                          onOpen={() => showAt(g.start + i)}
+                        />
+                      ))}
+                    </div>
+                  </section>
                 );
-              })}
-            </div>
+              })
           )}
           {filteredMedia.length > visible && (
             <div className="flex justify-center">
@@ -404,7 +495,7 @@ function CardHub({ uuid }: { uuid: string }) {
             )}
             {!importing && (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-sm">
+              <div className="min-w-0 flex-1 basis-64 text-sm">
                 <strong>
                   {wholeCard
                     ? "Tout le support"
@@ -416,7 +507,13 @@ function CardHub({ uuid }: { uuid: string }) {
                         .join(" + ")}
                 </strong>
                 {selectedBytes > 0 && ` · ${selectedDirs.size > 0 && !wholeCard ? "au moins " : ""}${formatBytes(selectedBytes)}`}
-              </span>
+                {alreadyIn.length > 0 && <span className="text-text-secondary"> · {alreadyIn.length} déjà importés, ils seront sautés</span>}
+                {disk && (
+                  <span className={`block text-xs [overflow-wrap:anywhere] ${spaceProblem ? "text-warning" : "text-text-secondary"}`}>
+                    {spaceProblem ?? `Vers ${[diskName(disk), ...parts.map((p) => p.label)].join(" › ")}`}
+                  </span>
+                )}
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 {(!projectId || !destPath) && (
                   <span className="text-xs text-text-muted">
@@ -450,7 +547,7 @@ function CardHub({ uuid }: { uuid: string }) {
                   title="Destination"
                   disks={targets}
                   value={destPath}
-                  adding={selectedBytes}
+                  adding={newBytes}
                   onChange={(path) => {
                     setDestPath(path);
                     setDestTouched(true);
@@ -474,7 +571,7 @@ function CardHub({ uuid }: { uuid: string }) {
                   none="Aucune : un seul exemplaire"
                   disks={backupOptions}
                   value={backupPath}
-                  adding={selectedBytes}
+                  adding={newBytes}
                   onChange={setBackupPath}
                 >
                   <p className={`text-xs ${backupLost ? "text-warning" : "text-text-secondary"}`}>

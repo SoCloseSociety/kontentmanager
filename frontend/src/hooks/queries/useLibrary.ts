@@ -2,19 +2,20 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useMemo } from "react";
 
 import { apiFetch } from "@/lib/api";
-import type { FileRow, LibraryStats, ProjectStats } from "@/lib/api-types";
+import type { FileRow, LibraryPlaces, LibraryStats, ProjectStats } from "@/lib/api-types";
 
 const PAGE = 200;
 
-export type LibraryFilter = { projectId?: string; category?: string; search?: string };
+export type LibrarySort = "import" | "capture";
+export type LibraryFilter = { projectId?: string; category?: string; search?: string; sort?: LibrarySort };
 
 /** Paged library listing. Pages are flattened, so callers just read `files`. */
-export function useLibraryFiles({ projectId = "", category = "", search = "" }: LibraryFilter) {
+export function useLibraryFiles({ projectId = "", category = "", search = "", sort = "import" }: LibraryFilter) {
   const query = useInfiniteQuery({
-    queryKey: ["library", { projectId, category, search }],
+    queryKey: ["library", { projectId, category, search, sort }],
     initialPageParam: 0,
     queryFn: ({ pageParam }) => {
-      const params = new URLSearchParams({ limit: String(PAGE), offset: String(pageParam) });
+      const params = new URLSearchParams({ limit: String(PAGE), offset: String(pageParam), sort });
       if (projectId) params.set("project_id", projectId);
       if (category) params.set("category", category);
       if (search) params.set("search", search);
@@ -33,6 +34,21 @@ export function useLibraryStats(projectId = "") {
     queryKey: ["library-stats", { projectId }],
     queryFn: () =>
       apiFetch<LibraryStats>(`/api/library/stats${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  });
+}
+
+/** Folders holding the library, one per disk. */
+export function useLibraryPlaces() {
+  return useQuery({
+    queryKey: ["library-stats", "places"],
+    queryFn: () => apiFetch<LibraryPlaces>("/api/library/places"),
+  });
+}
+
+export function useOpenFolder() {
+  return useMutation({
+    mutationFn: (path: string) =>
+      apiFetch<{ opened: string }>("/api/library/open-folder", { method: "POST", body: JSON.stringify({ path }) }),
   });
 }
 

@@ -114,6 +114,8 @@ def _thumb_photo(src: Path, dest: Path) -> None:
     except ImportError:
         pass
     with Image.open(src) as opened:
+        # Lets the JPEG decoder skip most of a 20+ MP frame; other formats ignore it.
+        opened.draft("RGB", (THUMB_SIZE * 2, THUMB_SIZE * 2))
         _save_thumb(opened, dest)
 
 

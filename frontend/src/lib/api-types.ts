@@ -75,6 +75,17 @@ export type LibraryStats = {
   by_category: Record<string, number>;
 };
 
+export type LibraryPlace = {
+  path: string;
+  label: string;
+  kind: "internal" | "external";
+  count: number;
+  bytes: number;
+  online: boolean;
+};
+
+export type LibraryPlaces = { library_root: string; places: LibraryPlace[] };
+
 export type BrowseEntry = {
   name: string;
   rel_path: string;
@@ -98,6 +109,8 @@ export type GalleryEntry = {
   rel_path: string;
   kind: string;
   size_bytes: number;
+  mtime: number;
+  already_imported?: boolean;
 };
 
 export type GalleryResult = {

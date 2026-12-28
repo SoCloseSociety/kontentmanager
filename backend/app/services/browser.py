@@ -85,13 +85,15 @@ def list_media(mount_point: str, subpath: str = "", recursive: bool = True, limi
                 continue
             full = Path(dirpath) / name
             try:
-                size = full.stat().st_size
+                st = full.stat()
                 rel = _rel(full, root)  # ValueError if a symlink resolved outside the volume
             except (OSError, ValueError):
                 continue
-            if not size:
+            if not st.st_size:
                 continue
-            entries.append({"name": name, "rel_path": rel, "kind": kind, "size_bytes": size})
+            entries.append(
+                {"name": name, "rel_path": rel, "kind": kind, "size_bytes": st.st_size, "mtime": st.st_mtime}
+            )
             if len(entries) >= limit:
                 truncated = True
                 break
