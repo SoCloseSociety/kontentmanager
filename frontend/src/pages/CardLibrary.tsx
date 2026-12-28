@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowUpFromLine, Check, FolderInput, HardDriveDownload, Images, Link2, Rows3, Search, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { FilesView } from "@/components/cards/FilesView";
 import { DiskChoice } from "@/components/cards/DiskChoice";
@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/Input";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
-import { useCardGallery, useCards, useCardSummary, useEjectCard, useUpsertMapping } from "@/hooks/queries/useCards";
+import { useCardGallery, useCards, useCardSummary, useEjectCard, useKnownFiles, useUpsertMapping } from "@/hooks/queries/useCards";
 import { useCancelIngest, useCardSuggestion, useDestinations, useImportRuns, useStartIngest } from "@/hooks/queries/useIngest";
 import { useClients } from "@/hooks/queries/useClients";
 import { useProjects } from "@/hooks/queries/useProjects";
@@ -81,7 +81,9 @@ function CardHub({ uuid }: { uuid: string }) {
   const PAGE = 120;
   const [visible, setVisible] = useState(PAGE);
 
-  const [chosenProject, setChosenProject] = useState<string | null>(null);
+  // Coming from a project page: that project is already the answer.
+  const [params] = useSearchParams();
+  const [chosenProject, setChosenProject] = useState<string | null>(params.get("project"));
   const [destPath, setDestPath] = useState<string | null>(null);
   const [backupPath, setBackupPath] = useState<string | null>(null);
   const [dismissedRun, setDismissedRun] = useState<string | null>(null);
@@ -122,7 +124,7 @@ function CardHub({ uuid }: { uuid: string }) {
   useEffect(() => {
     if (destTouched) return;
     const usable = targets.filter((d) => d.writable);
-    const pick = usable.find((d) => d.is_backup_target) ?? usable.find((d) => d.kind === "internal") ?? usable[0];
+    const pick = usable.find((d) => d.is_backup_target) ?? usable[0];
     setDestPath(pick?.path ?? null);
   }, [targets, destTouched]);
 
@@ -152,13 +154,14 @@ function CardHub({ uuid }: { uuid: string }) {
         .map(({ e }) => e),
     [gallery.data],
   );
-  const importedMedia = useMemo(() => allMedia.filter((e) => e.already_imported), [allMedia]);
+  const { data: known, isError: knownFailed } = useKnownFiles(uuid);
+  const knownPaths = useMemo(() => new Set(known?.paths), [known]);
   const filteredMedia = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allMedia.filter((e) => {
-      return inCategory(e, category) && !(onlyNew && e.already_imported) && (!q || e.name.toLowerCase().includes(q));
+      return inCategory(e, category) && !(onlyNew && knownPaths.has(e.rel_path)) && (!q || e.name.toLowerCase().includes(q));
     });
-  }, [allMedia, category, search, onlyNew]);
+  }, [allMedia, category, search, onlyNew, knownPaths]);
   const days = useMemo(() => {
     let start = 0;
     return groupByDay(filteredMedia, shotDay).map((g) => {
@@ -242,8 +245,10 @@ function CardHub({ uuid }: { uuid: string }) {
     [hasSelection, wholeCard, allMedia, selected],
   );
   // What was already imported is skipped by the copy, so it takes no room.
-  const alreadyIn = chosen.filter((e) => e.already_imported);
-  const alreadyBytes = alreadyIn.reduce((n, e) => n + e.size_bytes, 0);
+  const everything = wholeCard || !hasSelection;
+  const alreadyChosen = everything ? [] : chosen.filter((e) => knownPaths.has(e.rel_path));
+  const alreadyCount = everything ? (known?.paths.length ?? 0) : alreadyChosen.length;
+  const alreadyBytes = everything ? (known?.bytes ?? 0) : alreadyChosen.reduce((n, e) => n + e.size_bytes, 0);
   const newBytes = Math.max(0, (hasSelection ? selectedBytes : (summary?.total_bytes ?? 0)) - alreadyBytes);
   const disk = targets.find((d) => d.path === destPath);
   const project = projects.find((p) => p.id === projectId);
@@ -256,7 +261,7 @@ function CardHub({ uuid }: { uuid: string }) {
       }),
     [clients, project, chosen],
   );
-  const spaceProblem = spaceWarning(disk, newBytes, targets, hasSelection && !wholeCard ? "Ta sélection" : "Tout le support");
+  const spaceProblem = spaceWarning(disk, newBytes, targets, !everything ? "Ta sélection" : "Tout le support");
   const steps = importSteps(run, { chosen: hasSelection, ready: hasSelection && !!projectId && !!destPath });
   const launch = () => {
     if (!projectId || !destPath || !hasSelection || backupLost) return;
@@ -333,9 +338,13 @@ function CardHub({ uuid }: { uuid: string }) {
               <p className="text-sm text-text-secondary">
                 {running
                   ? "Copie en cours, chaque fichier est vérifié."
-                  : importedMedia.length > 0
-                    ? `${importedMedia.length} sur ${plural(allMedia.length, "média")} déjà dans ta librairie. Le reste est seulement sur ce support.`
-                    : "Pour l'instant ils sont seulement sur ce support. Rien n'est copié avant que tu cliques sur Importer."}
+                  : knownFailed
+                    ? "Impossible de comparer ce support avec ta librairie."
+                    : !known
+                      ? "Je compare ce support avec ta librairie..."
+                      : known.media > 0
+                        ? `${known.media} sur ${plural(known.media_total, "média")} déjà dans ta librairie. Les autres n'y sont pas encore.`
+                        : "Aucun n'est dans ta librairie. Rien n'est copié avant que tu cliques sur Importer."}
               </p>
             </div>
             {destinations.isPending ? (
@@ -366,9 +375,9 @@ function CardHub({ uuid }: { uuid: string }) {
                 </Chip>
               ) : null;
             })}
-            {importedMedia.length > 0 && (
+            {!!known?.media && (
               <Chip on={onlyNew} onClick={() => setOnlyNew(!onlyNew)}>
-                Pas encore importés <span className="font-mono text-text-secondary">{allMedia.length - importedMedia.length}</span>
+                Pas encore importés <span className="font-mono text-text-secondary">{allMedia.filter((e) => !knownPaths.has(e.rel_path)).length}</span>
               </Chip>
             )}
             <label className="relative min-w-40 flex-1 basis-52">
@@ -398,7 +407,7 @@ function CardHub({ uuid }: { uuid: string }) {
             ) : (
               <EmptyState
                 icon={Images}
-                title={onlyNew && !search && !category ? "Tout est déjà importé" : "Rien ne correspond"}
+                title={onlyNew && !search && !category && !gallery.data?.truncated ? "Tout est déjà importé" : "Rien ne correspond"}
                 action={
                   <Button variant="secondary" onClick={() => { setCategory(""); setSearch(""); setOnlyNew(false); }}>
                     Effacer les filtres
@@ -431,7 +440,7 @@ function CardHub({ uuid }: { uuid: string }) {
                           name={e.name}
                           kind={e.kind}
                           meta={`${kindLabel(e.kind)} · ${formatBytes(e.size_bytes)}`}
-                          imported={e.already_imported}
+                          imported={knownPaths.has(e.rel_path)}
                           selected={wholeCard || selected.has(e.rel_path)}
                           onToggle={wholeCard ? undefined : (range) => onGalleryToggle(g.start + i, range)}
                           onOpen={() => showAt(g.start + i)}
@@ -458,6 +467,7 @@ function CardHub({ uuid }: { uuid: string }) {
           path={path}
           setPath={setPath}
           selected={selected}
+          known={knownPaths}
           onToggle={onFilesToggle}
           onPreview={(e: BrowseEntry) => setPreview({ src: viewSrc(e), name: e.name, kind: e.kind })}
         />
@@ -507,7 +517,7 @@ function CardHub({ uuid }: { uuid: string }) {
                         .join(" + ")}
                 </strong>
                 {selectedBytes > 0 && ` · ${selectedDirs.size > 0 && !wholeCard ? "au moins " : ""}${formatBytes(selectedBytes)}`}
-                {alreadyIn.length > 0 && <span className="text-text-secondary"> · {alreadyIn.length} déjà importés, ils seront sautés</span>}
+                {alreadyCount > 0 && <span className="text-text-secondary"> · {alreadyCount} déjà dans ta librairie, sautés</span>}
                 {disk && (
                   <span className={`block text-xs [overflow-wrap:anywhere] ${spaceProblem ? "text-warning" : "text-text-secondary"}`}>
                     {spaceProblem ?? `Vers ${[diskName(disk), ...parts.map((p) => p.label)].join(" › ")}`}

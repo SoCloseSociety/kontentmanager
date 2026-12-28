@@ -7,17 +7,23 @@ import { ThemeSync } from "./ThemeSync";
 import { TopBar } from "./TopBar";
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { pathname, hash } = useLocation();
+  const { pathname, hash, key } = useLocation();
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!hash) {
       main.current?.scrollTo(0, 0);
       return;
     }
-    // The target page is loaded on demand: give it a moment to exist.
-    const timer = setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" }), 250);
-    return () => clearTimeout(timer);
-  }, [pathname, hash]);
+    // The target page is loaded on demand, so its section may not exist yet. The key makes a second click
+    // on the same link scroll again.
+    let tries = 0;
+    const timer = setInterval(() => {
+      const section = document.getElementById(hash.slice(1));
+      section?.scrollIntoView({ block: "start" });
+      if (section || ++tries > 12) clearInterval(timer);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [pathname, hash, key]);
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-bg-void">

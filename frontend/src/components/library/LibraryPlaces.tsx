@@ -23,6 +23,9 @@ export function LibraryPlaces({ places }: { places: LibraryPlace[] }) {
               <span className="block text-xs text-text-secondary">
                 {plural(p.count, "fichier")} · {formatBytes(p.bytes)}
               </span>
+              {p.missing > 0 && (
+                <span className="block text-xs text-warning">{plural(p.missing, "fichier")} introuvable{p.missing > 1 ? "s" : ""} : déplacé{p.missing > 1 ? "s" : ""} ou effacé{p.missing > 1 ? "s" : ""}</span>
+              )}
               {paths && <span className="mt-1 block font-mono text-xs text-text-secondary [overflow-wrap:anywhere]">{p.path}</span>}
             </span>
             {p.online ? (

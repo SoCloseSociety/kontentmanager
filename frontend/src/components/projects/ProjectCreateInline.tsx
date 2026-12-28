@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { fieldClass, Input, Select } from "@/components/ui/Input";
@@ -26,6 +26,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
   const createProject = useCreateProject();
   const createClient = useCreateClient();
 
+  const formId = useId();
   const [name, setName] = useState("");
   const [clientId, setClientId] = useState<string | null>(null);
   const [newClientName, setNewClientName] = useState("");
@@ -64,15 +65,15 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
       className="flex flex-col gap-3 rounded-[14px] border border-border-subtle bg-bg-deep p-5"
     >
       <div>
-        <label className="mb-1 block text-xs font-medium text-text-secondary">Nom du projet</label>
-        <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Mariage Dupont, Clip été..." />
+        <label htmlFor={`${formId}-name`} className="mb-1 block text-xs font-medium text-text-secondary">Nom du projet</label>
+        <Input id={`${formId}-name`} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Mariage Dupont, Clip été..." />
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-text-secondary">Client</label>
+        <label htmlFor={`${formId}-client`} className="mb-1 block text-xs font-medium text-text-secondary">Client</label>
         <div className="flex flex-wrap items-center gap-2">
           <Select
-              aria-label="Client"
+            id={`${formId}-client`}
             value={clientId ?? ""}
             onChange={(e) => setClientId(e.target.value || null)}
             className="flex-1 basis-32"
@@ -85,6 +86,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
             ))}
           </Select>
           <Input
+            aria-label="Nouveau client"
             placeholder="Ou nouveau client..."
             value={newClientName}
             disabled={!!clientId}
@@ -95,8 +97,8 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-text-secondary">Couleur</label>
-        <div className="flex flex-wrap gap-2">
+        <div className="mb-1 text-xs font-medium text-text-secondary">Couleur</div>
+        <div role="group" aria-label="Couleur" className="flex flex-wrap gap-2">
           {PALETTE.map(([c, label]) => (
             <button
               key={c}
@@ -112,8 +114,9 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-text-secondary">Description (optionnel)</label>
+        <label htmlFor={`${formId}-text`} className="mb-1 block text-xs font-medium text-text-secondary">Description (optionnel)</label>
         <textarea
+          id={`${formId}-text`}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={2}
@@ -121,7 +124,7 @@ export function ProjectCreateInline({ onCreated, onCancel }: Props) {
         />
       </div>
 
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={!canSubmit}>
           Créer le projet
         </Button>

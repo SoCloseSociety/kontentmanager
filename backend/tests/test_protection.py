@@ -358,3 +358,22 @@ async def test_only_long_jobs_notify(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.load().model_copy(update={"notifications_enabled": False}))
     await notifier.announce("muet", 60)
     assert sent == ["long"]
+
+
+async def test_history_does_not_call_an_import_with_failures_complete(
+    api: AsyncClient, card: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.copier import Copier
+
+    original = Copier.copy_group
+
+    async def flaky(self: Copier, reqs: list) -> list:  # type: ignore[type-arg]
+        if any(r.source.name == "C0002.MP4" for r in reqs):
+            raise RuntimeError("read error")
+        return await original(self, reqs)
+
+    monkeypatch.setattr(Copier, "copy_group", flaky)
+    run = await _import(api, await _project())
+    assert run["result"]["failed"] >= 1 and run["result"]["persisted"] >= 1
+    [past] = (await api.get("/api/ingest/history")).json()["data"]
+    assert past["status"] == "partial"

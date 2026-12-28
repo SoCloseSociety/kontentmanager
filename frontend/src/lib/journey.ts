@@ -120,7 +120,7 @@ export function nextTasks(s: Situation): Task[] {
       tasks.push({
         id: "check",
         tone: "info",
-        title: last ? "Contrôle de la bibliothèque à refaire" : "Bibliothèque jamais contrôlée",
+        title: last ? "Contrôle de la librairie à refaire" : "Librairie jamais contrôlée",
         detail: "Relire les fichiers repère un disque qui s'abîme avant qu'il soit trop tard.",
         action: "Contrôler",
         to: "/settings#integrite",
@@ -134,9 +134,10 @@ export function nextTasks(s: Situation): Task[] {
       id: "space",
       tone: "warning",
       title: `Plus que ${formatBytes(internal.free_bytes)} sur ce Mac`,
-      detail: "Importe vers un disque externe, ou compresse des vidéos déjà montées.",
-      action: "Compresser",
-      to: "/compression",
+      // Nothing imported yet means nothing to compress.
+      detail: s.protection?.total ? "Importe vers un disque externe, ou compresse des vidéos déjà montées." : "Importe plutôt vers un disque externe.",
+      action: s.protection?.total ? "Compresser" : "Voir les supports",
+      to: s.protection?.total ? "/compression" : "/cards",
     });
   }
   if (s.missingTools.length > 0) {

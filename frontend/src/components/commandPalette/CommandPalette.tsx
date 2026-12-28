@@ -29,12 +29,15 @@ const PAGES: Array<[string, string, Icon]> = [
   ["/cards", "Supports", HardDrive],
   ["/projects", "Projets", FolderOpen],
   ["/library", "Librairie", Database],
-  ["/triage", "Tri manuel", ArrowLeftRight],
+  ["/triage", "Tri", ArrowLeftRight],
   ["/compression", "Compression", Zap],
   ["/clients", "Clients", Boxes],
   ["/logs", "Historique", History],
   ["/settings", "Réglages", Settings],
 ];
+
+/** "reglages" must find "Réglages". */
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
@@ -70,18 +73,19 @@ export function CommandPalette() {
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[12vh]" onClick={() => setOpen(false)}>
       <div
         role="dialog"
+        aria-modal
         aria-label="Recherche"
         className="w-full max-w-lg overflow-hidden rounded-[14px] border border-border-default bg-bg-elevated shadow-[var(--shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <Command label="Recherche">
+        <Command label="Recherche" filter={(_value, query, keywords) => (plain(query).split(/\s+/).every((w) => plain((keywords ?? []).join(" ")).includes(w)) ? 1 : 0)}>
           <Command.Input
             autoFocus
             placeholder="Un support, un projet, une action..."
             className="w-full border-b border-border-subtle bg-transparent px-4 py-3.5 text-sm text-text-primary outline-none placeholder:text-text-muted"
           />
           <Command.List className="max-h-[56vh] overflow-y-auto p-2">
-            <Command.Empty className="px-3 py-4 text-sm text-text-muted">Aucun résultat.</Command.Empty>
+            <Command.Empty className="px-3 py-4 text-sm text-text-muted">Aucun résultat. Pour retrouver un fichier, va dans la Librairie.</Command.Empty>
             {cards.length > 0 && (
               <Command.Group heading="Supports branchés" className={group}>
                 {cards.map((c) => (
@@ -100,7 +104,7 @@ export function CommandPalette() {
               <Item
                 id="check"
                 icon={ShieldCheck}
-                label="Contrôler toute la bibliothèque"
+                label="Contrôler toute la librairie"
                 onSelect={run(() => check.mutate(null, { onSuccess: () => navigate("/settings#integrite") }))}
               />
               <Item
@@ -123,6 +127,11 @@ export function CommandPalette() {
               </Command.Group>
             )}
           </Command.List>
+          <div className="hidden gap-4 border-t border-border-subtle px-4 py-2 text-xs text-text-secondary sm:flex" aria-hidden>
+            <span>↑ ↓ pour choisir</span>
+            <span>Entrée pour ouvrir</span>
+            <span>Échap pour fermer</span>
+          </div>
         </Command>
       </div>
     </div>

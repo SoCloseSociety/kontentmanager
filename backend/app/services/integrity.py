@@ -95,7 +95,7 @@ def start_repair() -> CheckRun:
     if run is None or "running" in (run.status, run.repair_status):
         raise ConflictError("aucun contrôle terminé à réparer")
     if not any(p["where"] == "library" for p in run.problems):
-        raise ConflictError("aucun fichier de la bibliothèque à réparer")
+        raise ConflictError("aucun fichier de la librairie à réparer")
     run.repair_status, run.repaired, run.unrepaired = "running", 0, 0
     _tasks.spawn(_repair(run))
     return run

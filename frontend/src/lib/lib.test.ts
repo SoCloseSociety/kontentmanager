@@ -6,7 +6,7 @@ import { formatBytes, formatDuration, plural } from "./format";
 import { summarizeRun } from "./import-summary";
 import { importSteps, nextTasks } from "./journey";
 import { dayKey, dayLabel, groupByDay, mixLabel } from "./media-groups";
-import { missingSpace, savePath, spaceWarning } from "./save-path";
+import { folderName, missingSpace, savePath, spaceWarning } from "./save-path";
 import { describeLastCheck, secondCopySettled, summarizeBackup, summarizeCheck, summarizeRepair } from "./protection-summary";
 
 function run(result: Partial<IngestResult> | null, extra: Partial<ImportRun> = {}): ImportRun {
@@ -224,11 +224,18 @@ describe("where files are saved", () => {
     ]);
   });
 
+  it("shows folder names as they will be on disk", () => {
+    expect(folderName("Studio: A/B")).toBe("Studio AB");
+    expect(savePath({ client: "Studio: A/B", project: "Mariage 12/06", days: [] }).slice(0, 2).map((p) => p.label)).toEqual(["Studio AB", "Mariage 1206"]);
+  });
+
   it("warns before a copy that cannot fit, and points to a disk that can take it", () => {
     const mac = disk({});
     const ssd = disk({ path: "/s", label: "SSD", kind: "external", free_bytes: 2e12 });
     expect(spaceWarning(mac, 5e9, [mac], "Ta sélection")).toBeNull();
-    expect(missingSpace(mac, 12e9)).toBe(2e9);
+    expect(missingSpace(mac, 12e9)).toBeCloseTo(2.6e9);
+    // The import itself refuses below a 5% margin: say so before, not after the click.
+    expect(spaceWarning(mac, 9.8e9, [mac], "Ta sélection")).not.toBeNull();
     expect(spaceWarning(mac, 12e9, [mac], "Ta sélection")).toContain("Branche un disque");
     expect(spaceWarning(mac, 12e9, [mac, ssd], "Ta sélection")).toContain("SSD");
   });

@@ -50,7 +50,7 @@ export function Dashboard() {
   const importing = runs.find((r) => r.status === "running");
   const securing = backups.find((r) => r.status === "running");
   const percent = (done: number, total: number) => (total ? Math.min(100, (done / total) * 100) : 0);
-  const internal = destinations.find((d) => d.kind === "internal");
+  const internal = destinations[0];
   const used = internal?.total_bytes ? 100 - percent(internal.free_bytes ?? 0, internal.total_bytes) : 0;
   const files = library?.count ?? 0;
   const share = protection?.total ? Math.floor(percent(protection.protected, protection.total)) : 0;
@@ -112,7 +112,7 @@ export function Dashboard() {
               </Link>
             </>
           ) : (
-            ready && (
+            ready ? (
               <div className="flex items-center gap-2.5">
                 <CircleCheck size={19} className="shrink-0 text-success" />
                 <div>
@@ -120,6 +120,8 @@ export function Dashboard() {
                   <div className="text-sm text-text-secondary">Branche un support pour commencer un import.</div>
                 </div>
               </div>
+            ) : (
+              <div className="h-10 w-64 max-w-full animate-pulse rounded-[10px] bg-bg-surface" aria-busy="true" />
             )
           )}
         </div>
@@ -128,7 +130,9 @@ export function Dashboard() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Card className="flex flex-col gap-3">
           <h2 className="font-semibold">Ensuite</h2>
-          {others.length === 0 ? (
+          {!ready ? (
+            <div className="h-24 animate-pulse rounded-[10px] bg-bg-surface" aria-busy="true" />
+          ) : others.length === 0 ? (
             <p className="text-sm text-text-secondary">Rien d'autre à faire.</p>
           ) : (
             <ul className="flex flex-col gap-1">

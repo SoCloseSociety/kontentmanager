@@ -34,7 +34,7 @@ export function TopBar() {
 
       <nav aria-label="Navigation principale" className="order-last flex w-full flex-wrap gap-1 xl:order-none xl:w-auto xl:flex-1">
         {NAV.map(({ to, label }) => (
-          <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => cn(item, isActive ? active : idle)}>
+          <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => cn(item, "max-sm:px-2", isActive ? active : idle)}>
             {label}
           </NavLink>
         ))}

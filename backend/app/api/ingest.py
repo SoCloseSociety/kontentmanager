@@ -93,7 +93,7 @@ async def scan(req: ScanRequest) -> dict[str, Any]:
 def backup_root_error(backup: Path, *firsts: Path) -> dict[str, Any] | None:
     """Error envelope when `backup` cannot hold a second copy of files living under `firsts`."""
     if not is_within(backup, [Path(config_mod.load().library_root), *_mounted_roots()]):
-        return err("INVALID_DESTINATION", "deuxième copie hors de la bibliothèque et des volumes montés")
+        return err("INVALID_DESTINATION", "deuxième copie hors de la librairie et des volumes montés")
     if all(second_copy.same_disk(backup, first) for first in firsts):
         return err("SAME_DISK", "la deuxième copie doit aller sur un autre disque que la première")
     return None
@@ -111,7 +111,7 @@ async def _prepare(req: IngestRequest) -> tuple[ScanResult, Path | None] | dict[
         # so a forged/buggy destination cannot offload a card to an arbitrary location on disk.
         allowed = [Path(config_mod.load().library_root), *_mounted_roots()]
         if not is_within(dest, allowed):
-            return err("INVALID_DESTINATION", "destination hors de la bibliothèque et des volumes montés")
+            return err("INVALID_DESTINATION", "destination hors de la librairie et des volumes montés")
     if is_within(dest or Path(config_mod.load().library_root), [mount]):
         # A copy on the card itself protects nothing, and the next scan would pick it up again.
         return err("INVALID_DESTINATION", "la destination est sur le support à importer : choisis un autre disque")

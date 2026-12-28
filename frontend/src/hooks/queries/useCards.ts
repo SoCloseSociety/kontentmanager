@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiFetch } from "@/lib/api";
-import type { BrowseResult, Card, DetectResult, GalleryResult, Mapping } from "@/lib/api-types";
+import type { BrowseResult, Card, DetectResult, GalleryResult, KnownFiles, Mapping } from "@/lib/api-types";
 
 export function useCardGallery(volumeUuid: string, path: string, enabled: boolean) {
   return useQuery({
@@ -26,6 +26,15 @@ export function useCardSummary(volumeUuid: string) {
     // Scanning is a few seconds; cache aggressively so the dashboard does not rescan constantly.
     staleTime: 60_000,
     queryFn: () => apiFetch<CardSummary>(`/api/cards/${volumeUuid}/summary`),
+  });
+}
+
+/** Under "card-summary" so the end of an import refreshes it too. */
+export function useKnownFiles(volumeUuid: string) {
+  return useQuery({
+    queryKey: ["card-summary", volumeUuid, "known"],
+    staleTime: 60_000,
+    queryFn: () => apiFetch<KnownFiles>(`/api/cards/${volumeUuid}/imported`),
   });
 }
 

@@ -31,11 +31,11 @@ export function OffloadScene({ card, library, backup, copying, securing }: Props
       <Object station={card} name="Support">
         <SdCard state={card.state} />
       </Object>
-      <Cable percent={copying} label="Copie" />
-      <Object station={library} name="Bibliothèque">
+      <Cable percent={copying} linked={card.state !== "off"} label="Copie" />
+      <Object station={library} name="Librairie">
         <Drive state={library.state} level={library.level} />
       </Object>
-      <Cable percent={securing} label="Deuxième copie" />
+      <Cable percent={securing} linked={backup.level > 0} label="Deuxième copie" />
       <Object station={backup} name="Deuxième copie">
         <Drive state={backup.state} level={backup.level} external />
       </Object>
@@ -50,12 +50,12 @@ function Object({ station, name, children }: { station: Station; name: string; c
   return (
     <Link
       to={station.to}
-      className="group flex min-w-0 flex-1 items-center gap-3 rounded-[14px] border border-transparent p-3 transition-colors hover:border-border-default hover:bg-white/3 md:flex-col md:text-center"
+      className="group flex min-w-0 flex-1 flex-wrap items-center gap-3 rounded-[14px] border border-transparent p-3 transition-colors hover:border-border-default hover:bg-white/3 md:flex-col md:flex-nowrap md:text-center"
     >
       <svg viewBox="0 0 140 110" className="h-16 w-20 shrink-0 md:h-32 md:w-44" fill="none" aria-hidden>
         {children}
       </svg>
-      <span className="min-w-0 md:w-full">
+      <span className="min-w-0 flex-1 basis-32 md:w-full md:flex-none">
         <span className="overline-label block text-text-muted max-sm:tracking-[0.06em]">{name}</span>
         <span className="mt-1 flex items-center gap-1.5 font-semibold md:justify-center">
           {station.state === "ok" && <Check size={15} className="shrink-0 text-success" />}
@@ -131,11 +131,17 @@ export function Drive({ state, level, external = false }: { state: Station["stat
   );
 }
 
-function Cable({ percent, label }: { percent: number | null; label: string }) {
+/** Dashed until both ends are really connected: a card is plugged in, a second copy exists. */
+function Cable({ percent, linked, label }: { percent: number | null; linked: boolean; label: string }) {
   const live = percent !== null;
   return (
-    <div className="flex shrink-0 items-center gap-3 px-3 md:w-20 md:flex-col md:gap-1.5 md:px-0 lg:w-28" aria-label={live ? `${label} : ${Math.round(percent)} %` : undefined}>
-      <span className="relative ml-9 block h-6 w-0.5 overflow-hidden rounded-full bg-bg-hover md:ml-0 md:h-1 md:w-full">
+    <div className="flex shrink-0 items-center gap-3 px-3 md:w-20 md:flex-col md:gap-1.5 md:px-0 lg:w-28" {...(live && { role: "progressbar", "aria-label": label, "aria-valuenow": Math.round(percent), "aria-valuemin": 0, "aria-valuemax": 100 })}>
+      <span
+        className={cn(
+          "relative ml-9 block h-6 w-0.5 overflow-hidden md:ml-0 md:h-0.5 md:w-full",
+          live ? "rounded-full bg-bg-hover md:h-1" : linked ? "rounded-full bg-accent/50" : "border-l-2 border-dashed border-border-default md:border-l-0 md:border-t-2",
+        )}
+      >
         {live && <span className="flow-dot absolute inset-y-0 left-0 hidden w-1/4 rounded-full bg-accent md:block" />}
         {live && <span className="absolute inset-0 bg-accent md:hidden" />}
       </span>

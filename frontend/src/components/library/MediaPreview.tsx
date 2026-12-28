@@ -1,12 +1,15 @@
-import { Calendar, Camera, Loader2, MapPin, Ruler, Wand2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Calendar, Camera, CheckCheck, FolderOpen, Loader2, MapPin, Ruler, TriangleAlert, Wand2, X } from "lucide-react";
+import { useState } from "react";
 
+import { useViewer } from "@/components/library/useViewer";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Input";
 import { useEnqueueCompression } from "@/hooks/queries/useCompression";
+import { useRevealFile } from "@/hooks/queries/useLibrary";
 import type { FileRow } from "@/lib/api-types";
 import { formatBytes, formatDuration, kindLabel } from "@/lib/format";
+import { dayLabel } from "@/lib/media-groups";
 
 const PRESETS = [
   { key: "archive", label: "Archive (qualité max)" },
@@ -32,43 +35,38 @@ export function MediaPreview({ file, onClose }: Props) {
   const [showPath, setShowPath] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const reveal = useRevealFile();
+  const closeButton = useViewer(onClose);
 
   return (
     <div
       role="dialog"
+      aria-modal
       aria-label={file.original_name}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-6"
       onClick={onClose}
     >
       <div
-        className="flex max-h-full w-full max-w-5xl flex-col gap-4 overflow-y-auto rounded-[14px] border border-border-default bg-bg-deep p-5 shadow-[var(--shadow-float)]"
+        className="flex max-h-full w-full max-w-5xl flex-col gap-4 overflow-y-auto rounded-[14px] border border-border-default bg-bg-deep p-4 shadow-[var(--shadow-float)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <div className="truncate text-lg font-semibold">{file.original_name}</div>
-            {showPath ? (
-              <div className="font-mono text-xs text-text-muted [overflow-wrap:anywhere]">{file.dest_path}</div>
-            ) : (
-              <button onClick={() => setShowPath(true)} className="text-xs text-text-muted hover:text-accent">
-                Voir l'emplacement
-              </button>
-            )}
+            <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">{file.original_name}</h2>
+            <button onClick={() => setShowPath(!showPath)} aria-expanded={showPath} className="min-h-6 text-left text-xs text-text-secondary underline-offset-2 hover:text-accent hover:underline">
+              {showPath ? "Voir moins" : "Voir plus : l'emplacement exact"}
+            </button>
+            {showPath && <div className="font-mono text-xs text-text-secondary [overflow-wrap:anywhere]">{file.dest_path}</div>}
           </div>
-          <button onClick={onClose} aria-label="Fermer" className="rounded-[10px] p-1 text-text-muted hover:bg-bg-surface">
+          <button ref={closeButton} onClick={onClose} title="Fermer (Échap)" aria-label="Fermer" className="shrink-0 rounded-[10px] p-2 text-text-muted hover:bg-bg-surface">
             <X size={18} />
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[10px] vitrine">
+        <div className="vitrine flex min-h-40 shrink-0 items-center justify-center overflow-hidden rounded-[10px]">
           {failed ? (
-            <div className="p-12 text-center text-sm text-text-muted">
-              Lecture impossible : fichier absent du disque, disque débranché ou format non pris en charge.
+            <div className="p-6 text-center text-sm text-text-secondary sm:p-12">
+              Lecture impossible : disque débranché, fichier déplacé ou format non lu ici.
             </div>
           ) : isVideo ? (
             <video src={src} controls autoPlay onError={() => setFailed(true)} className="max-h-[60vh] w-full" />
@@ -86,12 +84,16 @@ export function MediaPreview({ file, onClose }: Props) {
               className="max-h-[60vh] w-full object-contain"
             />
           ) : (
-            <div className="p-12 text-sm text-text-muted">Aperçu indisponible pour ce type de fichier.</div>
+            <div className="p-6 text-center text-sm text-text-secondary sm:p-12">Pas d'aperçu pour ce type de fichier.</div>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
           <Badge tone="accent">{kindLabel(cat)}</Badge>
+          <Badge tone={file.protected ? "success" : "warning"}>
+            {file.protected ? <CheckCheck size={12} /> : <TriangleAlert size={12} />}
+            {file.protected ? "En double" : "Un seul exemplaire"}
+          </Badge>
           <span>{formatBytes(file.size_bytes)}</span>
           {file.camera_model && (
             <span className="flex items-center gap-1">
@@ -107,7 +109,7 @@ export function MediaPreview({ file, onClose }: Props) {
           {file.duration_sec != null && <span>{formatDuration(file.duration_sec)}</span>}
           {file.capture_date && (
             <span className="flex items-center gap-1">
-              <Calendar size={13} /> {file.capture_date.slice(0, 10)}
+              <Calendar size={13} /> {dayLabel(file.capture_date.slice(0, 10))}
             </span>
           )}
           {file.gps_lat != null && file.gps_lng != null && (
@@ -120,11 +122,14 @@ export function MediaPreview({ file, onClose }: Props) {
               <MapPin size={13} /> {file.gps_lat.toFixed(4)}, {file.gps_lng.toFixed(4)}
             </a>
           )}
+          <Button variant="secondary" className="ml-auto" disabled={reveal.isPending} onClick={() => reveal.mutate(file.id)}>
+            <FolderOpen size={15} /> Montrer dans le Finder
+          </Button>
         </div>
 
         {isVideo && !file.is_compressed && (
           <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
-            <span className="text-xs text-text-secondary">Compression H.265 :</span>
+            <span className="text-xs text-text-secondary">Réduire la taille (H.265)</span>
             <Select
               aria-label="Réglage de compression"
               value={preset}
@@ -133,7 +138,7 @@ export function MediaPreview({ file, onClose }: Props) {
               {PRESETS.map((p) => (
                 <option key={p.key} value={p.key}>
                   {p.label}
-                  {file.recommended_preset === p.key ? " - recommandé" : ""}
+                  {file.recommended_preset === p.key ? " (conseillé)" : ""}
                 </option>
               ))}
             </Select>
@@ -145,7 +150,7 @@ export function MediaPreview({ file, onClose }: Props) {
               {enqueue.isPending ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
               {queued ? "En file" : "Compresser"}
             </Button>
-            <span className="text-xs text-text-muted">Non destructif, l'original est conservé.</span>
+            <span className="text-xs text-text-secondary">L'original est gardé.</span>
           </div>
         )}
       </div>

@@ -1,35 +1,42 @@
 import { Copy, FileCheck2, Loader2, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 
+import { useSecondCopy } from "./useSecondCopy";
 import { DiskChoice } from "@/components/cards/DiskChoice";
 import { IntegrityPanel } from "@/components/library/IntegrityPanel";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { RunProgress } from "@/components/ui/RunProgress";
-import { useDestinations } from "@/hooks/queries/useIngest";
-import { useBackupRuns, useCancelBackup, useExportManifest, useProtection, useStartBackup } from "@/hooks/queries/useProtection";
-import { plural } from "@/lib/format";
+import { useCancelBackup, useExportManifest, useStartBackup } from "@/hooks/queries/useProtection";
+import type { FileRow } from "@/lib/api-types";
+import { formatBytes, plural } from "@/lib/format";
 import { describeLastCheck, summarizeBackup } from "@/lib/protection-summary";
+import { diskName } from "@/lib/save-path";
 import { toast } from "@/lib/toast";
 
 /** Is this project safe if a disk dies? Second copy, integrity check and hand-over manifest. */
-export function ProjectProtection({ projectId, folders }: { projectId: string; folders: string[] }) {
-  const { data: info } = useProtection(projectId);
-  const { data: destinations = [] } = useDestinations(projectId);
-  const { data: backups = [] } = useBackupRuns();
+export function ProjectProtection({ projectId, files }: { projectId: string; files: FileRow[] }) {
+  const { info, safe, backup, targets, roomy, needed, lacks, next } = useSecondCopy(projectId, files);
   const startBackup = useStartBackup();
   const cancelBackup = useCancelBackup();
   const manifest = useExportManifest();
   const [chosen, setChosen] = useState<string | null>(null);
   const [another, setAnother] = useState(false);
 
-  const backup = backups.find((r) => r.project_id === projectId);
-  // The disk that already holds everything cannot also hold the second copy.
-  const targets = destinations.filter((d) => d.writable && !folders.every((f) => f.startsWith(`${d.path}/`)));
-  const target = targets.some((d) => d.path === chosen) ? chosen : null;
+  // The usual disk, or the only one that fits, is ready to go: starting still takes a click.
+  const usual = roomy.find((d) => d.is_backup_target) ?? (roomy.length === 1 && !safe ? roomy[0] : undefined);
+  const target = targets.find((d) => d.path === chosen) ?? usual;
+  const short = target ? lacks(target) : 0;
+  const blocked =
+    roomy.length === 0
+      ? "Aucun disque branché n'a assez de place. Branche-en un plus grand."
+      : !target
+        ? "Choisis d'abord le disque qui recevra la copie."
+        : short > 0
+          ? `Il manque ${formatBytes(short)} sur ${diskName(target)}. Choisis un autre disque.`
+          : null;
 
   if (!info || info.total === 0) return null;
-  const safe = info.protected === info.total;
   const verdict = backup && backup.status !== "running" ? summarizeBackup(backup) : null;
   const Shield = safe ? ShieldCheck : ShieldAlert;
 
@@ -68,20 +75,29 @@ export function ProjectProtection({ projectId, folders }: { projectId: string; f
             </>
           ) : (
             <>
-              <DiskChoice title="Deuxième copie" disks={targets} value={target} onChange={setChosen} adding={0}>
+              <DiskChoice title="Deuxième copie" disks={targets} value={target?.path ?? null} onChange={setChosen} adding={Math.min(...targets.map(needed))}>
                 {targets.length === 0 && (
                   <p className="text-sm text-text-secondary">Branche un autre disque pour mettre ce projet à l'abri.</p>
                 )}
               </DiskChoice>
               {targets.length > 0 && (
-                <Button
-                  variant={safe ? "secondary" : "primary"}
-                  className="w-fit"
-                  disabled={!target || startBackup.isPending}
-                  onClick={() => target && startBackup.mutate({ project_id: projectId, destination_root: target })}
-                >
-                  <Copy size={15} /> Copier ce qui manque
-                </Button>
+                <>
+                  <Button
+                    variant={next === "copy" ? "primary" : "secondary"}
+                    className="w-fit max-w-full"
+                    aria-describedby={blocked ? "copy-blocked" : undefined}
+                    disabled={!target || !!blocked || startBackup.isPending}
+                    onClick={() => target && startBackup.mutate({ project_id: projectId, destination_root: target.path })}
+                  >
+                    <Copy size={15} />
+                    <span className="min-w-0 truncate">{target && !blocked ? `Copier sur ${target.kind === "internal" ? "ce Mac" : target.label}` : "Copier ce qui manque"}</span>
+                  </Button>
+                  {blocked && (
+                    <p id="copy-blocked" className="text-sm text-text-secondary [overflow-wrap:anywhere]">
+                      {blocked}
+                    </p>
+                  )}
+                </>
               )}
             </>
           )}

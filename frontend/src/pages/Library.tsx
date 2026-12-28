@@ -10,9 +10,11 @@ import { LibraryPlaces } from "@/components/library/LibraryPlaces";
 import { tileGrid } from "@/components/library/MediaTile";
 import { MediaPreview } from "@/components/library/MediaPreview";
 import { Button, buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input, Select } from "@/components/ui/Input";
+import { Showcase } from "@/components/ui/Showcase";
 import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
 import { useCards } from "@/hooks/queries/useCards";
 import { useDestinations } from "@/hooks/queries/useIngest";
@@ -39,13 +41,13 @@ export function Library() {
   const { data: projects = [] } = useProjects(true);
 
   const needle = useDebounced(search.trim());
-  const { files, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } = useLibraryFiles({ projectId, category, search: needle, sort });
+  const { files, isPending, isError, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useLibraryFiles({ projectId, category, search: needle, sort });
   const { data: stats } = useLibraryStats(projectId);
   const { data: whole } = useLibraryStats();
   const { data: where } = useLibraryPlaces();
   const { data: destinations = [] } = useDestinations(null);
   const { data: cards = [] } = useCards();
-  const home = destinations.find((d) => d.kind === "internal");
+  const home = destinations[0];
   const used = home?.free_bytes != null && home.total_bytes ? (1 - home.free_bytes / home.total_bytes) * 100 : 0;
   const days = useMemo(() => groupByDay(files, sort === "capture" ? captureDay : importDay), [files, sort]);
   const empty = whole?.count === 0;
@@ -53,40 +55,33 @@ export function Library() {
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="vitrine grid gap-x-10 gap-y-6 rounded-[14px] border border-border-subtle p-4 sm:p-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-        <div className="flex min-w-0 flex-col justify-between gap-5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-            <svg viewBox="0 0 140 110" className="h-20 w-24 shrink-0 sm:h-28 sm:w-36" fill="none" aria-hidden>
-              <Drive state={empty ? "off" : "on"} level={used} />
-            </svg>
-            <div className="min-w-0 flex-1 basis-40">
-              <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">Librairie</h1>
-              <p className="text-sm text-text-secondary">
-                {!whole ? "Tous tes fichiers importés." : empty ? "Encore vide." : `${plural(whole.count, "fichier")} · ${formatBytes(whole.total_bytes)}`}
-                {whole && !empty && <span className="block">{mixLabel(whole.by_category)}</span>}
-              </p>
-            </div>
-          </div>
-          <Link to="/cards" className={buttonClass("primary", "w-fit")}>
+      <Showcase
+        art={<Drive state={empty ? "off" : "on"} level={used} />}
+        title="Librairie"
+        actions={
+          <Link to="/cards" className={buttonClass("primary")}>
             <HardDrive size={15} /> {empty ? "Voir les supports" : "Importer"}
           </Link>
-        </div>
-        <div className="flex min-w-0 flex-col gap-3">
-          <div>
-            <h2 className="font-semibold">{empty ? "Où iront tes fichiers" : "Où sont tes fichiers"}</h2>
-            <p className="text-sm text-text-secondary">
-              {empty
-                ? "Chaque import crée ces dossiers, sur ce Mac ou sur le disque externe de ton choix."
-                : "De vrais dossiers, rangés par client, projet, jour et appareil."}
-            </p>
-          </div>
-          {empty ? (
-            home && <SavePath disk={home} parts={savePath({ client: null, project: null, days: [] })} adding={0} warning={null} />
-          ) : (
-            where && <LibraryPlaces places={where.places} />
-          )}
-        </div>
-      </section>
+        }
+        aside={
+          <>
+            <div>
+              <h2 className="font-semibold">{empty ? "Où iront tes fichiers" : "Où sont tes fichiers"}</h2>
+              <p className="text-sm text-text-secondary">
+                {empty
+                  ? "Chaque import crée ces dossiers, sur ce Mac ou sur le disque externe de ton choix."
+                  : "De vrais dossiers, rangés par client, projet, jour et appareil."}
+              </p>
+            </div>
+            {empty
+              ? home && <SavePath disk={home} parts={savePath({ client: null, project: null, days: [] })} adding={0} warning={null} />
+              : where && <LibraryPlaces places={where.places} />}
+          </>
+        }
+      >
+        {!whole ? "Tous tes fichiers importés." : empty ? "Encore vide." : `${plural(whole.count, "fichier")} · ${formatBytes(whole.total_bytes)}`}
+        {whole && !empty && <span className="block">{mixLabel(whole.by_category)}</span>}
+      </Showcase>
 
       {!empty && (
       <div className="flex flex-wrap items-center gap-2">
@@ -117,6 +112,8 @@ export function Library() {
 
       {isPending ? (
         <SkeletonGrid />
+      ) : isError ? (
+        <Card className="text-sm text-warning">{error.message}</Card>
       ) : files.length === 0 ? (
         filtered ? (
           <EmptyState

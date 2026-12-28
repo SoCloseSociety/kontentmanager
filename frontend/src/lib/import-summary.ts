@@ -27,6 +27,6 @@ export function summarizeRun(run: ImportRun): ImportSummary {
   if (r.failed > 0) {
     return { tone: "error", clean: false, text: `${plural(r.failed, "échec")}, ${copied} importés. Relance pour réessayer.` };
   }
-  const dupes = r.skipped_dupes > 0 ? `, ${r.skipped_dupes} déjà en bibliothèque` : "";
+  const dupes = r.skipped_dupes > 0 ? `, ${r.skipped_dupes} déjà en librairie` : "";
   return { tone: "success", clean: true, text: `Import terminé : ${copied}${dupes}` };
 }
