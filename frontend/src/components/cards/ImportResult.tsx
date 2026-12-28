@@ -81,7 +81,7 @@ function SecondCopy({ run, backup }: { run: ImportRun; backup: NonNullable<Impor
         <Loader2 size={14} className="shrink-0 animate-spin" />
         <span className="min-w-0">
           Deuxième copie en cours{backup.total > 0 && ` : ${backup.done}/${backup.total}`}. Elle part de la
-          bibliothèque, le support n'est plus sollicité.
+          librairie, le support n'est plus sollicité.
         </span>
       </span>
     );

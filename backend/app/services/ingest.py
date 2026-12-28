@@ -242,7 +242,9 @@ class IngestOrchestrator:
                         )
                 finally:
                     fsnames.release(dests)
-            status = "cancelled" if cancelled else "interrupted" if stopped_reason else "completed"
+            status = (
+                "cancelled" if cancelled else "interrupted" if stopped_reason else "partial" if failed else "completed"
+            )
         except Exception as exc:
             await bus.publish("ingest.error", {"project_id": project_id, "error": str(exc)})
             raise
@@ -377,7 +379,7 @@ class IngestOrchestrator:
             ).scalars().all()
             for row in rows:
                 same_kind = (row.file_category == "sidecar") == (scanned.category == "sidecar")
-                if not same_kind or row.dest_path == str(report.dest) or _still_in_library(row.dest_path):
+                if not same_kind or row.dest_path == str(report.dest) or still_in_library(row.dest_path):
                     continue
                 if scanned.category == "sidecar" and row.original_name != scanned.path.name:
                     continue
@@ -468,7 +470,7 @@ class IngestOrchestrator:
             # Identical sidecars legitimately accompany different clips; only the same name counts.
             stmt = stmt.where(IngestedFile.original_name == f.path.name)
         rows = (await s.execute(stmt)).all()
-        candidates = {content for content, dest in rows if _still_in_library(dest)}
+        candidates = {content for content, dest in rows if still_in_library(dest)}
         if not candidates:
             return False
         try:
@@ -549,7 +551,7 @@ async def _partial_or_blank(path: Path) -> str:
         return ""
 
 
-def _still_in_library(dest_path: str) -> bool:
+def still_in_library(dest_path: str) -> bool:
     """False only when the file is really gone. A file on an unplugged drive is presumed intact."""
     path = Path(dest_path)
     if path.exists():

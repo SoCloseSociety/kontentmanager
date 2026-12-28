@@ -74,7 +74,8 @@ async def list_files(
             )
         # id breaks ties so pages never overlap (a whole import can share the same second).
         when = (
-            func.coalesce(IngestedFile.capture_date, IngestedFile.ingested_at)
+            # Capture dates are local, import dates UTC: undated files must fall on the day the UI shows.
+            func.coalesce(IngestedFile.capture_date, func.datetime(IngestedFile.ingested_at, "localtime"))
             if sort == "capture"
             else IngestedFile.ingested_at
         )
@@ -109,7 +110,7 @@ async def _places() -> list[dict[str, object]]:
     async with get_session() as s:
         rows = (await s.execute(select(IngestedFile.dest_path, IngestedFile.size_bytes))).all()
     root = Path(config_mod.load().library_root)
-    return await asyncio.to_thread(library_places.group_by_disk, [(p, n) for p, n in rows], root)
+    return await asyncio.to_thread(library_places.group_by_root, [(p, n) for p, n in rows], root)
 
 
 @router.get("/places")
@@ -123,7 +124,7 @@ async def open_folder(req: OpenFolderRequest) -> dict[str, Any]:
     """Open a library folder in Finder. Only folders listed by GET /places, never an arbitrary path."""
     known = {config_mod.load().library_root, *(str(p["path"]) for p in await _places())}
     if req.path not in known:
-        return err("INVALID_PATH", "ce dossier ne fait pas partie de la bibliothèque")
+        return err("INVALID_PATH", "ce dossier ne fait pas partie de la librairie")
     if not Path(req.path).is_dir():
         return err("FOLDER_MISSING", "dossier introuvable : rebranche le disque, ou fais un premier import")
     await asyncio.create_subprocess_exec("open", req.path)

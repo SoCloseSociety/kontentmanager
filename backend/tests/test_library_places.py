@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
@@ -14,8 +13,9 @@ from app.core import config
 from app.db.models import IngestedFile
 from app.db.session import get_session, init_db
 from app.server import create_app
-from app.services import browser, library_places, thumbnail
+from app.services import browser, destinations, library_places, thumbnail
 from app.services.disk_watcher import disk_watcher
+from app.services.hasher import partial_hash
 from app.services.project_manager import ProjectManager
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
@@ -29,46 +29,54 @@ async def api() -> AsyncIterator[AsyncClient]:
         yield c
 
 
-async def _add(name: str, dest: str, *, size: int = 10, shot: datetime | None = None, day: int = 1) -> None:
+async def _add(
+    name: str, dest: str, *, size: int = 10, shot: datetime | None = None, day: int = 1, digest: str | None = None, volume: str = "V1"
+) -> None:
     async with get_session() as s:
         if not await ProjectManager().list_projects():
             await ProjectManager().create(ProjectCreate(name="P"))
         project = (await ProjectManager().list_projects())[0].id
         s.add(
             IngestedFile(
-                id=f"fil_{name}", content_hash=name, partial_hash=name, size_bytes=size, original_name=name,
-                dest_path=dest, project_id=project, source_volume_uuid="V1", file_category="photo",
+                id=f"fil_{name}", content_hash=name, partial_hash=digest or name, size_bytes=size, original_name=name,
+                dest_path=dest, project_id=project, source_volume_uuid=volume, file_category="photo",
                 capture_date=shot, ingested_at=datetime(2026, 12, day),
             )
         )
         await s.commit()
 
 
-def test_files_are_grouped_by_disk() -> None:
-    root = Path("/Users/x/Movies/KontentManager")
-    places = library_places.group_by_disk(
+def test_files_are_grouped_by_library_folder() -> None:
+    root = Path("/Users/x/New")
+    places = library_places.group_by_root(
         [
-            (f"{root}/C/P/a.mp4", 5),
-            ("/Volumes/SSD/KontentManager/C/P/b.mp4", 50),
-            ("/Volumes/SSD/KontentManager/C/P/c.mp4", 50),
-            ("/Volumes/SSD-2/Rushes/d.mp4", 1),
-            ("/Users/x/Old/P/e.mp4", 2),
-            ("/Users/x/Old/Q/f.mp4", 1),
+            (f"{root}/C/P/D/A/a.mp4", 5),
+            ("/Volumes/SSD/KontentManager/C/P/D/A/b.mp4", 50),
+            ("/Volumes/SSD/KontentManager/C/Q/D/A/c.mp4", 50),
+            # Two former library folders: never merged into "/" or the home folder.
+            ("/Users/x/Movies/KM/C/P/D/A/e.mp4", 3),
+            ("/opt/rushes/C/P/D/A/f.mp4", 1),
         ],
         root,
     )
     assert [(p["path"], p["label"], p["count"], p["bytes"]) for p in places] == [
         ("/Volumes/SSD/KontentManager", "SSD", 2, 100),
         (str(root), "Ce Mac", 1, 5),
-        ("/Users/x/Old", "Ce Mac", 2, 3),
-        ("/Volumes/SSD-2", "SSD-2", 1, 1),
+        ("/Users/x/Movies/KM", "Ce Mac", 1, 3),
+        ("/opt/rushes", "Ce Mac", 1, 1),
     ]
-    assert not any(p["online"] for p in places)
+    # Unplugged is not missing: only a connected disk can tell a file is gone.
+    assert [p["missing"] for p in places] == [0, 1, 1, 1]
 
 
-def test_a_library_folder_on_an_external_disk_stays_whole() -> None:
-    places = library_places.group_by_disk([("/Volumes/SSD/Rushes/C/a.mp4", 1)], Path("/Volumes/SSD/Rushes"))
-    assert [(p["path"], p["kind"]) for p in places] == [("/Volumes/SSD/Rushes", "external")]
+def test_a_library_moved_to_a_removable_disk_is_not_this_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    moved = config.load()
+    moved.library_root = "/Volumes/SSD/Rushes"
+    monkeypatch.setattr(config, "load", lambda: moved)
+    first = destinations.list_destinations()[0]
+    assert (first["kind"], first["label"]) == ("external", "SSD")
+    place = library_places.group_by_root([("/Volumes/SSD/Rushes/C/a.mp4", 1)], Path("/Volumes/SSD/Rushes"))[0]
+    assert (place["path"], place["kind"], place["label"]) == ("/Volumes/SSD/Rushes", "external", "SSD")
 
 
 async def test_only_library_folders_can_be_opened(api: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,26 +110,31 @@ async def test_library_can_be_sorted_by_shooting_date(api: AsyncClient) -> None:
     assert await names("capture") == ["undated", "recent", "old"]
 
 
-async def test_gallery_gives_the_date_and_what_is_already_imported(
+async def test_already_imported_is_judged_on_content(
     api: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    mount = tmp_path / "CARD"
-    mount.mkdir()
-    for name in ("a.jpg", "b.jpg"):
-        (mount / name).write_bytes(b"x" * 10)
-        os.utime(mount / name, (1_700_000_000, 1_700_000_000))
+    mount, lib = tmp_path / "CARD", tmp_path / "LIB"
+    same_name = {"100/DSC1.ARW": b"a" * 50, "101/DSC1.ARW": b"b" * 50, "101/DSC2.ARW": b"c" * 50, "notes.txt": b"d" * 9}
+    for rel, data in same_name.items():
+        (mount / rel).parent.mkdir(parents=True, exist_ok=True)
+        (mount / rel).write_bytes(data)
     monkeypatch.setitem(
         disk_watcher._cards, "V1", {"volume_uuid": "V1", "volume_name": "CARD", "mount_point": str(mount)}
     )
-    await _add("a.jpg", "/l/a.jpg", size=10)
-    await _add("b.jpg", "/l/b.jpg", size=99)
+    lib.mkdir()
+    for name, data in (("one", b"a" * 50), ("two", b"c" * 50)):
+        (lib / name).write_bytes(data)
+        await _add(name, str(lib / name), size=50, digest=(await partial_hash(lib / name))[0], volume="OTHER")
 
-    entries = (await api.get("/api/cards/V1/gallery")).json()["data"]["entries"]
-    assert [(e["name"], e["mtime"], e["already_imported"]) for e in entries] == [
-        ("a.jpg", 1_700_000_000, True),
-        ("b.jpg", 1_700_000_000, False),
-    ]
-    assert browser.list_media(str(mount))["entries"][0]["mtime"] == 1_700_000_000
+    async def imported() -> dict[str, object]:
+        data: dict[str, object] = (await api.get("/api/cards/V1/imported")).json()["data"]
+        return data
+
+    # Same name and size but other content is not imported; imported from another card still counts.
+    assert await imported() == {"paths": ["100/DSC1.ARW", "101/DSC2.ARW"], "bytes": 100, "media": 2, "media_total": 3}
+    (lib / "two").unlink()
+    assert (await imported())["paths"] == ["100/DSC1.ARW"]
+    assert browser.list_media(str(mount))["entries"][0]["mtime"] > 0
 
 
 def test_photo_thumbnail_keeps_size_and_orientation(tmp_path: Path) -> None:

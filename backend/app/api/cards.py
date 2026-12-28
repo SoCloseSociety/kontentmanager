@@ -9,12 +9,9 @@ from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
-from sqlalchemy import select
 
 from app.api.schemas import MappingCreate, err, ok
-from app.db.models import IngestedFile
-from app.db.session import get_session
-from app.services import browser, formats, ingest
+from app.services import browser, formats, ingest, known_files
 from app.services.disk_watcher import disk_watcher
 from app.services.project_manager import ProjectManager
 from app.services.thumbnail import thumbnail_engine
@@ -90,18 +87,14 @@ async def summary(volume_uuid: str) -> dict[str, Any]:
     )
 
 
-async def _flag_imported(volume_uuid: str, entries: list[dict[str, Any]]) -> None:
-    async with get_session() as s:
-        rows = (
-            await s.execute(
-                select(IngestedFile.original_name, IngestedFile.size_bytes).where(
-                    IngestedFile.source_volume_uuid == volume_uuid
-                )
-            )
-        ).all()
-    imported = {(name, size) for name, size in rows}
-    for entry in entries:
-        entry["already_imported"] = (entry["name"], entry["size_bytes"]) in imported
+@router.get("/{volume_uuid}/imported")
+async def imported(volume_uuid: str) -> dict[str, Any]:
+    """Files of the whole card the library already holds, compared by content. Slower than the
+    gallery on a card imported before, so the UI asks for it separately."""
+    card = disk_watcher.find(volume_uuid)
+    if card is None:
+        return err("CARD_NOT_FOUND", "support non connecté")
+    return ok(await known_files.find(Path(card["mount_point"]), volume_uuid))
 
 
 @router.get("/{volume_uuid}/gallery")
@@ -112,13 +105,11 @@ async def gallery(volume_uuid: str, path: str = "", recursive: bool = True) -> d
         return err("CARD_NOT_FOUND", "support non connecté")
     try:
         # Off the event loop: walking a full card takes seconds and would freeze a running import.
-        listing = await asyncio.to_thread(browser.list_media, card["mount_point"], path, recursive)
+        return ok(await asyncio.to_thread(browser.list_media, card["mount_point"], path, recursive))
     except ValueError as exc:
         return err("INVALID_PATH", str(exc))
     except OSError as exc:
         return err("VOLUME_UNREADABLE", f"lecture impossible : {exc.strerror or exc}")
-    await _flag_imported(volume_uuid, listing["entries"])
-    return ok(listing)
 
 
 @router.get("/{volume_uuid}/media", response_model=None)
@@ -170,25 +161,16 @@ async def thumb(volume_uuid: str, path: str) -> FileResponse | dict[str, Any]:
 
 @router.get("/{volume_uuid}/browse")
 async def browse(volume_uuid: str, path: str = "") -> dict[str, Any]:
-    """List the raw contents of a folder on the connected volume (everything, not just media).
-
-    Each file is flagged already_imported when a file of the same name+size was ingested from this
-    same card before, so the user can skip re-importing it. The ingest pipeline also dedups by hash,
-    so this flag is a visual aid layered on top of a hard guarantee.
-    """
+    """List the raw contents of a folder on the connected volume (everything, not just media)."""
     card = disk_watcher.find(volume_uuid)
     if card is None:
         return err("CARD_NOT_FOUND", "support non connecté")
     try:
-        listing = await asyncio.to_thread(browser.list_dir, card["mount_point"], path)
+        return ok(await asyncio.to_thread(browser.list_dir, card["mount_point"], path))
     except ValueError as exc:
         return err("INVALID_PATH", str(exc))
     except OSError as exc:
         return err("VOLUME_UNREADABLE", f"lecture impossible : {exc.strerror or exc}")
-
-    files = [e for e in listing["entries"] if not e["is_dir"]]
-    await _flag_imported(volume_uuid, files)
-    return ok(listing)
 
 
 @router.post("/{volume_uuid}/eject")

@@ -4,6 +4,7 @@ import { DiskIcon } from "@/components/ui/DiskIcon";
 import { Gauge } from "@/components/ui/Gauge";
 import type { Destination } from "@/lib/api-types";
 import { formatBytes } from "@/lib/format";
+import { diskName, missingSpace } from "@/lib/save-path";
 
 type Props = {
   title: string;
@@ -30,12 +31,12 @@ export function DiskChoice({ title, disks, value, onChange, adding, none, childr
       )}
       {disks.map((d) => {
         const on = d.path === value;
-        const short = d.free_bytes != null && adding > d.free_bytes;
+        const short = missingSpace(d, adding) > 0;
         return (
           <button key={d.path} type="button" aria-pressed={on} disabled={!d.writable} onClick={() => onChange(d.path)} className={`${row} ${tone(on)}`}>
             <span className="flex min-w-0 items-center gap-2">
               <DiskIcon kind={d.kind} />
-              <span className="min-w-0 flex-1 truncate">{d.kind === "internal" ? "Ce Mac" : d.label}</span>
+              <span className="min-w-0 flex-1 truncate">{diskName(d)}</span>
               <span className={`shrink-0 text-xs ${short ? "text-warning" : "text-text-secondary"}`}>
                 {!d.writable ? "Lecture seule" : short ? "Trop petit" : `${formatBytes(d.free_bytes)} libres`}
               </span>

@@ -1,23 +1,29 @@
-import { Archive, ArchiveRestore, FolderPlus, Plus, ShieldCheck, Trash2, TriangleAlert, Undo2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Plus, ShieldCheck, Trash2, TriangleAlert, Undo2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { SavePath } from "@/components/cards/SavePath";
+import { FolderArt } from "@/components/projects/ProjectArt";
 import { ProjectCover } from "@/components/projects/ProjectCover";
 import { ProjectCreateInline } from "@/components/projects/ProjectCreateInline";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { PageHead } from "@/components/ui/PageHead";
+import { Showcase } from "@/components/ui/Showcase";
 import { useClients } from "@/hooks/queries/useClients";
+import { useDestinations } from "@/hooks/queries/useIngest";
 import { useProjectStats } from "@/hooks/queries/useLibrary";
 import { useProjects, useRestoreProject, useSoftDeleteProject, useUpdateProject } from "@/hooks/queries/useProjects";
 import type { Project, ProjectStats } from "@/lib/api-types";
 import { formatBytes, plural } from "@/lib/format";
+import { savePath } from "@/lib/save-path";
 import { toast } from "@/lib/toast";
+
+const EXPOSED_SHOWN = 3;
 
 export function Projects() {
   const { data: all = [], isSuccess } = useProjects(true, true);
-  const { data: stats = [] } = useProjectStats();
+  const { data: stats = [], isSuccess: counted } = useProjectStats();
+  const { data: destinations = [] } = useDestinations(null);
   const { data: clients = [] } = useClients();
   const update = useUpdateProject();
   const softDelete = useSoftDeleteProject();
@@ -35,33 +41,93 @@ export function Projects() {
   const archived = all.filter((p) => p.status === "archived");
   const deleted = all.filter((p) => p.status === "deleted");
 
+  const empty = isSuccess && active.length === 0;
+  const mine = stats.filter((s) => active.some((p) => p.id === s.project_id));
+  const files = mine.reduce((n, s) => n + s.files, 0);
+  const exposed = mine
+    .filter((s) => s.protected < s.files)
+    .sort((a, b) => b.files - b.protected - (a.files - a.protected));
+  const home = destinations[0];
+
   return (
     <div className="flex flex-col gap-6">
-      <PageHead
+      <Showcase
+        art={<FolderArt off={empty} />}
         title="Projets"
-        action={
-          <Button variant={showNew ? "secondary" : "primary"} onClick={() => setShowNew((v) => !v)}>
-            <Plus size={16} /> Nouveau projet
-          </Button>
+        actions={
+          // Without any project the form is already open below.
+          !empty && (
+            <Button variant={showNew ? "secondary" : "primary"} aria-expanded={showNew} onClick={() => setShowNew((v) => !v)}>
+              {showNew ? "Fermer" : <><Plus size={16} /> Nouveau projet</>}
+            </Button>
+          )
+        }
+        aside={
+          files > 0 ? (
+            exposed.length > 0 ? (
+              <>
+                <div>
+                  <h2 className="font-semibold">À mettre à l'abri</h2>
+                  <p className="text-sm text-text-secondary">Ces fichiers n'existent qu'en un seul exemplaire.</p>
+                </div>
+                <ul className="flex flex-col gap-2">
+                  {exposed.slice(0, EXPOSED_SHOWN).map((s) => (
+                    <li key={s.project_id}>
+                      <Link
+                        to={`/projects/${s.project_id}`}
+                        className="flex min-w-0 items-center gap-3 rounded-[10px] border border-border-subtle bg-bg-surface px-3 py-2 transition-colors hover:border-accent"
+                      >
+                        <TriangleAlert size={16} className="shrink-0 text-warning" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold">{active.find((p) => p.id === s.project_id)?.name}</span>
+                          <span className="block text-xs text-text-secondary">
+                            {s.protected === 0 ? plural(s.files, "fichier") : `${s.files - s.protected} sur ${plural(s.files, "fichier")}`}
+                          </span>
+                        </span>
+                        <ChevronRight size={16} className="shrink-0 text-text-muted" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                {exposed.length > EXPOSED_SHOWN && (
+                  <p className="text-xs text-text-secondary">Et {plural(exposed.length - EXPOSED_SHOWN, "autre")}, signalés plus bas.</p>
+                )}
+              </>
+            ) : (
+              <div className="flex items-start gap-3">
+                <ShieldCheck size={20} className="mt-0.5 shrink-0 text-success" />
+                <div className="min-w-0">
+                  <h2 className="font-semibold">Tout est en double</h2>
+                  <p className="text-sm text-text-secondary">Chaque fichier a une copie sur un autre disque.</p>
+                </div>
+              </div>
+            )
+          ) : (
+            counted &&
+            home && (
+              <>
+                <div>
+                  <h2 className="font-semibold">Où iront tes fichiers</h2>
+                  <p className="text-sm text-text-secondary">Chaque projet devient un vrai dossier, rangé par jour et par appareil.</p>
+                </div>
+                <SavePath disk={home} parts={savePath({ client: null, project: null, days: [] })} adding={0} warning={null} />
+              </>
+            )
+          )
         }
       >
-        Chaque import se range dans un projet, par date et par appareil.
-      </PageHead>
+        {empty
+          ? "Un mariage, un clip, un voyage : donne un nom à ton premier projet."
+          : isSuccess && counted
+            ? [plural(active.length, "projet"), files > 0 && plural(files, "fichier"), files > 0 && formatBytes(mine.reduce((n, s) => n + s.bytes, 0))].filter(Boolean).join(" · ")
+            : "Un projet range tes imports par jour et par appareil."}
+      </Showcase>
 
-      {showNew && <ProjectCreateInline onCreated={() => setShowNew(false)} onCancel={() => setShowNew(false)} />}
+      {(showNew || empty) && (
+        <ProjectCreateInline onCreated={() => setShowNew(false)} onCancel={empty ? undefined : () => setShowNew(false)} />
+      )}
 
-      {isSuccess && active.length === 0 && !showNew ? (
-        <EmptyState
-          icon={FolderPlus}
-          title="Aucun projet actif"
-          hint="Un mariage, un clip, un voyage : crée un projet, puis importe tes supports dedans."
-          action={
-            <Button onClick={() => setShowNew(true)}>
-              <Plus size={16} /> Créer un projet
-            </Button>
-          }
-        />
-      ) : (
+      {active.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-4">
           {active.map((p) => (
             <ProjectCard
@@ -138,7 +204,7 @@ function ProjectCard({ project: p, client, stats, onArchive, onTrash }: CardProp
           <h3 className="font-semibold [overflow-wrap:anywhere]">{p.name}</h3>
           <p className="text-sm text-text-secondary [overflow-wrap:anywhere]">
             {client ? `${client} · ` : ""}
-            {stats ? `${plural(stats.files, "fichier")} · ${formatBytes(stats.bytes)}` : "Vide"}
+            {stats ? `${plural(stats.files, "fichier")} · ${formatBytes(stats.bytes)}` : "Prêt à recevoir un import"}
           </p>
           {p.description && <p className="line-clamp-2 text-sm text-text-muted [overflow-wrap:anywhere]">{p.description}</p>}
         </div>
@@ -146,7 +212,7 @@ function ProjectCard({ project: p, client, stats, onArchive, onTrash }: CardProp
       <div className="flex flex-wrap items-center justify-between gap-1 px-4 pb-3">
         <span className={`flex min-w-0 items-center gap-1.5 text-xs ${safe ? "text-success" : stats ? "text-warning" : "text-text-muted"}`}>
           {stats && (safe ? <ShieldCheck size={14} className="shrink-0" /> : <TriangleAlert size={14} className="shrink-0" />)}
-          {!stats ? "" : safe ? "En double" : stats.protected === 0 ? "Un seul exemplaire" : `${stats.protected} sur ${stats.files} en double`}
+          {!stats ? "Aucun fichier" : safe ? "En double" : stats.protected === 0 ? "Un seul exemplaire" : `${stats.protected} sur ${stats.files} en double`}
         </span>
         <span className="flex">
           <Button variant="ghost" className="px-2" title="Archiver" aria-label={`Archiver ${p.name}`} onClick={onArchive}>

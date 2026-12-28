@@ -55,6 +55,7 @@ export type FileRow = {
   content_hash: string;
   file_category: string | null;
   mime_type: string | null;
+  codec: string | null;
   camera_make: string | null;
   camera_model: string | null;
   capture_date: string | null;
@@ -82,6 +83,7 @@ export type LibraryPlace = {
   count: number;
   bytes: number;
   online: boolean;
+  missing: number;
 };
 
 export type LibraryPlaces = { library_root: string; places: LibraryPlace[] };
@@ -95,7 +97,6 @@ export type BrowseEntry = {
   ext: string | null;
   mtime: number;
   child_count: number | null;
-  already_imported?: boolean;
 };
 
 export type BrowseResult = {
@@ -110,8 +111,10 @@ export type GalleryEntry = {
   kind: string;
   size_bytes: number;
   mtime: number;
-  already_imported?: boolean;
 };
+
+/** What the library already holds of a whole card, compared by content. */
+export type KnownFiles = { paths: string[]; bytes: number; media: number; media_total: number };
 
 export type GalleryResult = {
   path: string;

@@ -48,9 +48,10 @@ export function SavePath({ disk, parts, adding, warning }: Props) {
         </span>
       </div>
       {open && (
-        <p className="rounded-[10px] bg-bg-surface p-3 font-mono text-xs text-text-secondary [overflow-wrap:anywhere]">
-          {[disk.path, ...parts.map((p) => p.label)].join(" / ")}
-        </p>
+        <div className="flex flex-col gap-2 rounded-[10px] bg-bg-surface p-3 text-xs text-text-secondary">
+          <p className="font-mono [overflow-wrap:anywhere]">{[disk.path, ...parts.map((p) => p.label)].join(" / ")}</p>
+          <p>La date affichée est celle du fichier. À la copie, c'est la date de tournage inscrite dans chaque fichier qui compte.</p>
+        </div>
       )}
       {warning && (
         <p role="status" className="flex items-start gap-2 text-sm text-warning">

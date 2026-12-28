@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.core import config as config_mod
 from app.services.disk_watcher import disk_watcher
+from app.services.library_places import volume_label
 
 _BOOT_TOKENS = ("Macintosh HD", "com.apple.")
 
@@ -53,18 +54,23 @@ def list_destinations(backup_volume_uuid: str | None = None) -> list[dict[str, o
 
     library = Path(config_mod.load().library_root)
     free, total = _usage(library)
+    # The default library may itself have been moved to a removable disk in Settings.
+    library_disk = volume_label(library)
+    library_uuid = uuid_by_mount.get(f"/Volumes/{library_disk}") if library_disk else None
     out.append(
         Destination(
             path=str(library),
-            label="Bibliothèque interne",
-            kind="internal",
+            label=library_disk or "Ce Mac",
+            kind="external" if library_disk else "internal",
             free_bytes=free,
             total_bytes=total,
             writable=os.access(library.parent if not library.exists() else library, os.W_OK),
             has_library=library.is_dir(),
+            volume_uuid=library_uuid,
+            is_backup_target=bool(backup_volume_uuid and library_uuid == backup_volume_uuid),
         )
     )
-    seen.add(str(library))
+    seen.add(f"/Volumes/{library_disk}" if library_disk else str(library))
 
     volumes = Path("/Volumes")
     if volumes.is_dir():

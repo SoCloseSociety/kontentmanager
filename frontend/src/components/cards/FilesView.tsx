@@ -49,13 +49,15 @@ type Props = {
   path: string;
   setPath: (p: string) => void;
   selected: Set<string>;
+  /** Volume-relative paths the library already holds. */
+  known: Set<string>;
   onToggle: (rel: string, isDir: boolean) => void;
   onPreview: (entry: BrowseEntry) => void;
 };
 
 /** Finder-style detailed file view: breadcrumb navigation through folders/subfolders, with columns
  *  (name, type, size, modified) and per-row selection for import. Built for deep trees. */
-export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPreview }: Props) {
+export function FilesView({ volumeUuid, path, setPath, selected, known, onToggle, onPreview }: Props) {
   const browse = useBrowseVolume(volumeUuid, path);
   const crumbs = useMemo(() => (path ? path.split("/") : []), [path]);
   const data = browse.data;
@@ -115,7 +117,7 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
               <div
                 key={e.rel_path}
                 className={`grid grid-cols-[28px_minmax(0,1fr)_70px] sm:grid-cols-[28px_minmax(0,1fr)_90px_90px_110px] items-center gap-2 border-b border-border-subtle/40 px-3 py-1.5 text-sm hover:bg-bg-hover ${
-                  e.already_imported ? "opacity-50" : ""
+                  known.has(e.rel_path) ? "bg-bg-surface" : ""
                 }`}
               >
                 <input
@@ -131,7 +133,7 @@ export function FilesView({ volumeUuid, path, setPath, selected, onToggle, onPre
                 >
                   <KindIcon kind={e.kind} />
                   <span className="truncate">{e.name}</span>
-                  {e.already_imported && <CheckCheck size={12} aria-label="Déjà importé" className="shrink-0 text-success" />}
+                  {known.has(e.rel_path) && <CheckCheck size={14} aria-label="Déjà importé" className="shrink-0 text-success" />}
                 </button>
                 <span className="hidden truncate text-xs text-text-muted sm:block">
                   {e.is_dir ? `${e.child_count ?? "?"} élém.` : kindLabel(e.kind)}

@@ -42,6 +42,8 @@ export function useLibraryPlaces() {
   return useQuery({
     queryKey: ["library-stats", "places"],
     queryFn: () => apiFetch<LibraryPlaces>("/api/library/places"),
+    // A disk can be plugged or pulled while the page is open.
+    refetchInterval: 10_000,
   });
 }
 

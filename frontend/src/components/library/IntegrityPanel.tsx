@@ -15,8 +15,8 @@ const STATE: Record<CheckProblem["state"], string> = {
 };
 
 /** Read every file again, then bring damaged ones back from their second copy.
- *  `projectId` null covers the whole library. */
-export function IntegrityPanel({ projectId, children }: { projectId: string | null; children?: ReactNode }) {
+ *  `projectId` null covers the whole library. `primary` when checking is the main thing to do there. */
+export function IntegrityPanel({ projectId, primary = false, children }: { projectId: string | null; primary?: boolean; children?: ReactNode }) {
   const { data: check } = useIntegrityCheck();
   const start = useStartCheck();
   const cancel = useCancelCheck();
@@ -54,7 +54,7 @@ export function IntegrityPanel({ projectId, children }: { projectId: string | nu
           </Button>
         )}
         <Button
-          variant="secondary"
+          variant={primary && inLibrary === 0 ? "primary" : "secondary"}
           disabled={busyElsewhere || repairing || start.isPending}
           title={busyElsewhere ? "Un autre contrôle est en cours" : "Relit chaque fichier et le compare à son empreinte d'import"}
           onClick={() => start.mutate(projectId)}
@@ -81,7 +81,7 @@ export function IntegrityPanel({ projectId, children }: { projectId: string | nu
             <ul className="flex max-h-64 flex-col gap-2 overflow-y-auto">
               {problems.map((p) => (
                 <li key={p.path} className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className="text-warning">{STATE[p.state]}</span> {p.name} ({p.where === "copy" ? "deuxième copie" : "bibliothèque"})
+                  <span className="text-warning">{STATE[p.state]}</span> {p.name} ({p.where === "copy" ? "deuxième copie" : "librairie"})
                   <div className="font-mono text-xs text-text-muted">{p.path}</div>
                 </li>
               ))}
